@@ -2,6 +2,8 @@
 
 Build and race a track together in Ballest of Them All. One player hosts a party for **2–4 players total**. Everyone adds one object to the same evolving PROTOTIP course each round, then drives their own local copy of the track.
 
+![Round results after a shared replay](replay-results.png)
+
 ## Play
 
 Requires the official Ballest Plugin Manager **0.37.0 or newer**. Everyone in the party should use the same Party Mode version.
@@ -17,4 +19,10 @@ Requires the official Ballest Plugin Manager **0.37.0 or newer**. Everyone in th
 
 The plugin contains AngelScript, the original PROTOTIP course, and map-item templates for the in-game editor objects. The templates refer to models and icons already installed with the game. Each participant edits and races a temporary copy, which the plugin removes as it changes phases or exits.
 
+Party Mode measures time from the first active frame of each local attempt. It reads ball samples through the Manager and sends a replay only after the game confirms a finish. The results and the time limit use the same Party Mode clock.
+
 The plugin code and the original PROTOTIP map are available under the [MIT License](LICENSE). Ballest's models, textures and other game assets remain part of the game.
+
+## Test status
+
+The official Manager 0.37.0 was tested with two isolated game copies on one Windows PC. The test covered joining by code, matching cumulative maps, Ready, R and falling without a timer reset, two consecutive two-ghost replays, one-finisher and all-DNF results, automatic progression, and temporary-map cleanup. Game test controls were used to reach the goal. The first full test over Steam on two separate PCs is still pending.

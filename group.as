@@ -49,15 +49,13 @@ bool Compatible() {
     for(uint i=0;i<links.length();i++) if(links[i].version!=VERSION || Host::Time()-links[i].seen>15) return false;
     return links.length()+1==players.length();
 }
-string previousRun, raceTrack;
-bool raceLoaded=false, cutoffObserved=false, replayPlanned=false;
-double raceStartedAt=0, resultHoldAt=0, finishDetectedAt=-1;
+bool raceLoaded=false, replayPlanned=false;
+double raceStartedAt=0, resultHoldAt=0;
 int startedRun=-1;
 void GroupNewRound() {
     raceLoaded=false;
-    cutoffObserved=false;
     replayPlanned=false;
-    finishDetectedAt=-1;
+    ClearRunSamples();
     startedRun=-1;
     for (uint i=0; i<players.length(); i++) {
         Participant@ p=players[i];
@@ -115,8 +113,6 @@ void GroupBlob(const string &in from,const string &in kind,const string &in payl
 
 void StartLocalRace() {
     if (!raceLoaded || !Race::StartLocal()) { Abort("The local race could not start."); return; }
-    previousRun=Runs::Count()>0?Runs::Id(0):"";
-    raceTrack=Race::TrackKey();
     raceStartedAt=Host::Time();
     Phase(RACING);
     window.visible=false;
@@ -183,45 +179,41 @@ void HostAdvanceParty() {
 void UpdateLocalResult(double now) {
     Participant@ p=Me();
     if (p.terminal) return;
-    // The course respawn transform exists once the native attempt is active.
-    // Enable before processing any results, on the first active frame.
     if (Race::IsActive() && Race::RunId()>=0 && startedRun<0) {
         if (!Race::ContinuousRespawn(true)) {
             Abort("Continuous respawn could not initialize on this track.");
             return;
         }
         startedRun=Race::RunId();
+        runClockStart=now;
+        CaptureRaceSample(0);
     }
     if (Race::IsActive() && Race::RunId()>=0 && Race::RunId()!=startedRun) {
         Abort("The race started a new attempt.");
         return;
     }
-    if (Race::IsComplete() && finishDetectedAt<0) finishDetectedAt=now;
-    if (finishDetectedAt>=0) {
-        if (Runs::Count()>0 && Runs::Id(0)!=previousRun && Runs::TrackKey(0)==raceTrack && Runs::IsFinished(0)) {
-            double finish=Runs::Time(0);
-            if (finish>0 && finish<=raceSeconds+0.001) {
-                string replay=Runs::Replay(0);
-                if (replay!="") {
-                    p.finish=finish; p.replay=replay; p.terminal=true;
-                    SendBlob("R",formatFloat(finish,"",0,6)+"\n"+replay);
-                }
-            } else cutoffObserved=true;
-        }
-        if (!p.terminal && !cutoffObserved && now-finishDetectedAt>5) {
-            Abort("A completed run could not be recorded.");
-            return;
-        }
-    } else if (Runs::Elapsed()>=raceSeconds) cutoffObserved=true;
-    else if (startedRun<0 && now-raceStartedAt>12) {
-        Abort("The local race did not start.");
+    if (startedRun<0) {
+        if (now-raceStartedAt>12) Abort("The local race did not start.");
         return;
     }
-    if (!p.terminal && (cutoffObserved || (finishDetectedAt<0 && now-raceStartedAt>=raceSeconds+12))) {
+    double elapsed=PartyRaceElapsed();
+    if (Race::IsComplete() && elapsed<=raceSeconds) {
+        string recording=FinishRecording(elapsed);
+        if (recording=="") {
+            Abort("A completed run had too few replay samples.");
+            return;
+        }
+        p.finish=elapsed; p.replay=recording; p.terminal=true;
+        SendBlob("R",formatFloat(elapsed,"",0,6)+"\n"+recording);
+    } else if (elapsed>=raceSeconds) {
         p.terminal=true;
         Enqueue("DNF|"+session+"|"+roundNumber);
+    } else if (Race::IsActive()) CaptureRaceSample(elapsed);
+    if (p.terminal) {
+        ClearRunSamples();
+        window.visible=true;
+        lastUi=-100;
     }
-    if (p.terminal) { window.visible=true; lastUi=-100; }
 }
 
 void PrepareResults() {
@@ -330,9 +322,9 @@ void GroupRound() {
         } else if (now-phaseSince>buildSeconds+90) Abort("Not all participants placed an object.");
     }
     if (phase==RACE_LOADING) {
-        if (Race::IsActive() && Host::MapNumber()!=openingMap) { Abort("Use Ready in Party Mode to start."); return; }
-        if (!raceLoaded && Host::MapNumber()!=openingMap && Race::OnTrack() &&
-            Race::TrackKey().findFirst("custom:local:")==0) {
+        bool localRace=Race::OnTrack() && !Editor::IsOpen() && Race::TrackKey()==expectedRaceKey;
+        if (localRace && Race::IsActive()) { Abort("Use Ready in Party Mode to start."); return; }
+        if (!raceLoaded && localRace) {
             raceLoaded=true;
             buildFile=RemoveMap(buildFile);
             lastUi=-100;

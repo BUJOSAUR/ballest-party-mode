@@ -9,6 +9,7 @@ array<int> offers;
 array<string> additions;
 array<int> fixedPieces;
 string baseBeforeItems, baseAfterItems, buildFile, raceFile;
+string expectedRaceKey;
 double startX, startY, startZ, finishX, finishY, finishZ;
 int pieceId=-1, openingMap=-1;
 int basePieceCount=0;
@@ -111,6 +112,7 @@ void ClearPresentation() {
 
 void CloseCourse(bool toMenu) {
     ClearPresentation();
+    ClearRunSamples();
     Race::ContinuousRespawn(false);
     if (toMenu && !UI::MainMenuShown()) Together::Leave();
     buildFile=RemoveMap(buildFile);
@@ -140,8 +142,10 @@ bool OpenRoundRace() {
     string snapshot=MapSnapshot();
     mapHash=Data::Digest(snapshot);
     raceFile=Tracks::CreateTemporaryMap(session+"-race-"+roundNumber,snapshot);
-    openingMap=Host::MapNumber();
     if (raceFile=="" || !Tracks::OpenLocal(raceFile)) return false;
+    string mapPrefix="Map_LevelEditorMain&";
+    string mapSuffix=".balledit";
+    expectedRaceKey="custom:local:"+raceFile.substr(mapPrefix.length(),raceFile.length()-mapPrefix.length()-mapSuffix.length());
     Hud::HideEditor(false);
     Phase(RACE_LOADING);
     return true;

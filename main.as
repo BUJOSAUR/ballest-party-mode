@@ -141,7 +141,7 @@ void Refresh()
     if (raceHud.visible!=showRaceHud) raceHud.visible=showRaceHud;
     if (showRaceHud)
     {
-        string remaining="TIME LEFT  "+int(Math::ceil(Max(0.0,raceSeconds-Max(0.0,Runs::Elapsed()))))+" s";
+        string remaining="TIME LEFT  "+int(Math::ceil(Max(0.0,raceSeconds-PartyRaceElapsed())))+" s";
         if (remainingText.text!=remaining) remainingText.text=remaining;
     }
     durationLabel.text="Race duration: "+raceSeconds+" s"+(CanSetDuration()?" (1-600 s)":"");
