@@ -1,9 +1,10 @@
 class Participant {
     string id,name,piece,replay,readyHash;
-    bool placed=false,applied=false,ready=false,replayReady=false,done=false,revealed=false,skip=false;
+    bool placed=false,applied=false,ready=false,terminal=false,replayReady=false,done=false,skip=false;
+    double finish=-1;
+    int ghost=-1;
 }
 array<Participant@> players;
-string pendingMap;
 int Index(const string &in id) { for(uint i=0;i<players.length();i++) if(players[i].id==id) return int(i);return -1; }
 Participant@ Me() {int i=Index(Together::OwnId());return i<0?null:players[i];}
 bool All(int flag) {
@@ -12,7 +13,7 @@ bool All(int flag) {
         Participant@ p=players[i];
         if(flag==0 && (!p.placed || !p.applied)) return false;
         if(flag==1 && (!p.ready || p.readyHash!=mapHash)) return false;
-        if(flag==2 && p.replay=="") return false;
+        if(flag==2 && !p.terminal) return false;
         if(flag==3 && !p.replayReady) return false;
         if(flag==4 && !p.done) return false;
         if(flag==5 && !p.skip) return false;
@@ -48,167 +49,322 @@ bool Compatible() {
     for(uint i=0;i<links.length();i++) if(links[i].version!=VERSION || Host::Time()-links[i].seen>15) return false;
     return links.length()+1==players.length();
 }
+string previousRun, raceTrack;
+bool raceLoaded=false, cutoffObserved=false, replayPlanned=false;
+double raceStartedAt=0, resultHoldAt=0, finishDetectedAt=-1;
+int startedRun=-1;
 void GroupNewRound() {
-    pendingMap="";
-    for(uint i=0;i<players.length();i++) {
-        Participant@ p=players[i];p.piece="";p.replay="";p.readyHash="";
-        p.placed=false;p.applied=false;p.ready=false;p.replayReady=false;p.done=false;p.revealed=false;p.skip=false;
+    raceLoaded=false;
+    cutoffObserved=false;
+    replayPlanned=false;
+    finishDetectedAt=-1;
+    startedRun=-1;
+    for (uint i=0; i<players.length(); i++) {
+        Participant@ p=players[i];
+        p.piece=""; p.replay=""; p.readyHash="";
+        p.placed=false; p.applied=false; p.ready=false; p.terminal=false;
+        p.replayReady=false; p.done=false; p.skip=false;
+        p.finish=-1; p.ghost=-1;
     }
 }
+
 void GroupSubmit() {
-    if(phase!=BUILD || ownPlaced || Me() is null) return;
-    if(selected<0) {selected=0;if(PartyStage::Choose(0)==0) {NativeFail("Object selection");return;}}
-    string item=PartyStage::Capture();if(item=="") {Notice(PartyStage::Error());return;}
-    if(!PartyStage::Append(item,true)) {NativeFail("Saving your object");return;}
-    Participant@ p=Me();p.piece=item;p.placed=true;p.applied=true;ownPlaced=true;SendBlob("P",item);
+    if (phase!=BUILD || ownPlaced || Me() is null) return;
+    if (selected<0 && !ChooseOffer(0)) { Notice("The object could not be placed."); return; }
+    string item=CaptureOffer();
+    if (item=="") {
+        Notice("Lock in one object outside the finish area at 90–110% scale.");
+        return;
+    }
+    Participant@ p=Me();
+    p.piece=item; p.placed=true; p.applied=true; ownPlaced=true;
+    SendBlob("P",item);
     Log::Info("PARTY committed participant="+p.id+" round="+roundNumber);
 }
-void GroupBlob(const string &in from,const string &in kind,const string &in text) {
-    if(phase==STOPPED) return;
-    int at=Index(from);if(at<0 || !sessionActive) {Abort("Unknown party participant.");return;}
+
+void GroupBlob(const string &in from,const string &in kind,const string &in payload) {
+    if (phase==STOPPED) return;
+    int at=Index(from);
+    if (at<0 || !sessionActive) { Abort("Unknown party participant."); return; }
     Participant@ p=players[at];
-    if(kind=="P") {
-        if((phase!=BUILD && phase!=BUILD_LOADING) || p.placed) {Abort("Duplicate or late object.");return;}
-        p.piece=text;p.placed=true;return;
+    if (kind=="P") {
+        int item;
+        array<double> transform;
+        if ((phase!=BUILD && phase!=BUILD_LOADING) || p.placed || !DecodePlacement(payload,item,transform)) {
+            Abort("Invalid, duplicate or late object.");
+            return;
+        }
+        p.piece=payload; p.placed=true;
+        return;
     }
-    if(kind=="M") {
-        if(from!=ownerId || Hosting() || (phase!=BUILD && phase!=BUILD_LOADING) || pendingMap!="") {Abort("Unexpected authoritative track.");return;}
-        pendingMap=text;return;
+    if (kind=="R" && (phase==RACE_LOADING || phase==RACING) && !p.terminal) {
+        int line=payload.findFirst("\n");
+        uint read=0;
+        double finish=line<0?-1:parseFloat(payload.substr(0,line),read);
+        if (!(finish>0 && finish<=raceSeconds+0.001) || read!=uint(line)) {
+            Abort("Invalid finish time.");
+            return;
+        }
+        p.replay=payload.substr(line+1);
+        if (p.replay=="") { Abort("A finisher did not send a recording."); return; }
+        p.finish=finish; p.terminal=true;
+        return;
     }
-    if(kind=="R") {
-        if((phase!=RACING && phase!=COUNTDOWN && phase!=RACE_LOADING && phase!=REPLAY_LOADING) || p.replay!="") {Abort("Duplicate or late recording.");return;}
-        p.replay=text;return;
-    }
-    Abort("Unknown party payload.");
+    Abort("Unexpected party data.");
 }
+
+void StartLocalRace() {
+    if (!raceLoaded || !Race::StartLocal()) { Abort("The local race could not start."); return; }
+    previousRun=Runs::Count()>0?Runs::Id(0):"";
+    raceTrack=Race::TrackKey();
+    raceStartedAt=Host::Time();
+    Phase(RACING);
+    window.visible=false;
+}
+
 void GroupControl(const string &in from,array<string>@ p) {
     if(p.length()==0 || phase==STOPPED) return;
     if(p[0]=="START") {
         if(from!=Together::LobbyOwnerId() || Hosting() || sessionActive || !Compatible() || p.length()!=6 || p[3]!=Roster() || p[4].length()>3 || p[4].findFirstNotOf("0123456789")>=0 || parseInt(p[4])<1 || parseInt(p[4])>100 || p[2].length()>3 || p[2].findFirstNotOf("0123456789")>=0 || parseInt(p[2])<1 || parseInt(p[2])>600 || p[5].length()>3 || p[5].findFirstNotOf("0123456789")>=0 || parseInt(p[5])<10 || parseInt(p[5])>600) {Abort("Invalid party start or roster.");return;}
+        if (p[1].length()!=24 || p[1].findFirstNotOf("0123456789abcdefABCDEF")>=0) { Abort("Invalid party identity."); return; }
         raceSeconds=parseInt(p[2]);roundLimit=parseInt(p[4]);buildSeconds=parseInt(p[5]);Begin(p[1]);return;
     }
     int at=Index(from);
-    if(at<0 || !sessionActive || p.length()<3 || p[1]!=session || parseInt(p[2])!=roundNumber) {Abort("Party message belongs to another round.");return;}
-    Participant@ sender=players[at];
-    if(p[0]=="READY" && p.length()==4 && (phase==BUILD || phase==RACE_LOADING || phase==COUNTDOWN || phase==RACING)) {sender.ready=true;sender.readyHash=p[3];return;}
-    if(p[0]=="GO" && p.length()==3 && from==ownerId && !Hosting() && phase==RACE_LOADING && Me().ready) {countdownAt=Host::Time()+10;Phase(COUNTDOWN);return;}
-    if(p[0]=="REPLAY_READY" && p.length()==3 && (phase==RACING || phase==REPLAY_LOADING || phase==WATCHING)) {sender.replayReady=true;return;}
-    if(p[0]=="WATCH" && p.length()==3 && from==ownerId && !Hosting() && phase==REPLAY_LOADING && Me().replayReady) {
-        if(!PartyStage::StartReplay()) NativeFail("Starting replay");else Phase(WATCHING);return;
+    if (at<0 || !sessionActive || p.length()<3 || p[1]!=session || parseInt(p[2])!=roundNumber) {
+        Abort("Party message belongs to another round.");
+        return;
     }
-    if(p[0]=="DONE" && p.length()==3 && (phase==WATCHING || phase==REPLAY_LOADING)) {sender.done=true;return;}
-    if(p[0]=="SKIP" && p.length()==3 && phase==WATCHING) {sender.skip=true;return;}
-    if(p[0]=="NEXT" && p.length()==4 && from==ownerId && !Hosting() && phase==WATCHING && parseInt(p[3])==roundNumber+1) {
+    Participant@ sender=players[at];
+    bool fromHost=from==ownerId && !Hosting();
+    if (p[0]=="READY" && p.length()==4 && (phase==BUILD_LOADING || phase==BUILD || phase==RACE_LOADING || phase==RACING)) {
+        sender.ready=true; sender.readyHash=p[3];
+        if (mapHash!="" && sender.readyHash!=mapHash) Abort("A participant loaded a different track.");
+        return;
+    }
+    if (p[0]=="GO" && p.length()==3 && fromHost && phase==RACE_LOADING && Me().ready) {
+        StartLocalRace();
+        return;
+    }
+    if (p[0]=="DNF" && p.length()==3 && (phase==RACE_LOADING || phase==RACING) && !sender.terminal) {
+        sender.terminal=true;
+        return;
+    }
+    if (p[0]=="REPLAY_READY" && p.length()==3 && (phase==RACING || phase==REPLAY_LOADING)) {
+        sender.replayReady=true;
+        return;
+    }
+    if (p[0]=="WATCH" && p.length()==3 && fromHost && phase==REPLAY_LOADING && Me().replayReady) {
+        StartPlayback();
+        return;
+    }
+    if (p[0]=="DONE" && p.length()==3 && phase==WATCHING) { sender.done=true; return; }
+    if (p[0]=="SKIP" && p.length()==3 && (phase==REPLAY_LOADING || phase==WATCHING) && replayPlanned) { sender.skip=true; return; }
+    if (p[0]=="NEXT" && p.length()==4 && fromHost && phase==WATCHING && parseInt(p[3])==roundNumber+1) {
         nextRoundQueued=true;
-        if(!ownDone) {
-            forceReplayReveal=true;
-            if(!PartyStage::HoldReplay()) {NativeFail("Advancing from the replay");return;}
-            ownDone=true;Me().done=true;phaseSince=Host::Time()-RESULTS_HOLD_SECONDS;
-        }
         return;
     }
     Abort("Unexpected party phase message.");
 }
-void GroupOpenRace() {
-    string snapshot=PartyStage::Snapshot();mapHash=PartyStage::Digest(snapshot);SendBlob("M",snapshot);
-    if(!PartyStage::OpenRace(roundNumber)) {NativeFail("Loading race");return;}
-    Phase(RACE_LOADING);
+
+void AdvanceParty() {
+    if (roundNumber>=roundLimit) {
+        Phase(PARTY_DONE);
+        window.visible=true;
+        Log::Info("PARTY configured rounds complete="+roundLimit);
+    } else NewRound(roundNumber+1);
 }
-void AdvanceParty()
-{
-    if(roundNumber>=roundLimit) {Phase(PARTY_DONE);window.visible=true;Log::Info("PARTY configured rounds complete="+roundLimit);}
-    else NewRound(roundNumber+1);
-}
-void HostAdvanceParty()
-{
-    if(!Hosting() || phase!=WATCHING || !ownDone || roundNumber>=roundLimit) return;
+
+void HostAdvanceParty() {
+    if (!Hosting() || phase!=WATCHING || !Me().done || !All(4)) return;
     Enqueue("NEXT|"+session+"|"+roundNumber+"|"+(roundNumber+1));
     AdvanceParty();
 }
+
+void UpdateLocalResult(double now) {
+    Participant@ p=Me();
+    if (p.terminal) return;
+    // The course respawn transform exists once the native attempt is active.
+    // Enable before processing any results, on the first active frame.
+    if (Race::IsActive() && Race::RunId()>=0 && startedRun<0) {
+        if (!Race::ContinuousRespawn(true)) {
+            Abort("Continuous respawn could not initialize on this track.");
+            return;
+        }
+        startedRun=Race::RunId();
+    }
+    if (Race::IsActive() && Race::RunId()>=0 && Race::RunId()!=startedRun) {
+        Abort("The race started a new attempt.");
+        return;
+    }
+    if (Race::IsComplete() && finishDetectedAt<0) finishDetectedAt=now;
+    if (finishDetectedAt>=0) {
+        if (Runs::Count()>0 && Runs::Id(0)!=previousRun && Runs::TrackKey(0)==raceTrack && Runs::IsFinished(0)) {
+            double finish=Runs::Time(0);
+            if (finish>0 && finish<=raceSeconds+0.001) {
+                string replay=Runs::Replay(0);
+                if (replay!="") {
+                    p.finish=finish; p.replay=replay; p.terminal=true;
+                    SendBlob("R",formatFloat(finish,"",0,6)+"\n"+replay);
+                }
+            } else cutoffObserved=true;
+        }
+        if (!p.terminal && !cutoffObserved && now-finishDetectedAt>5) {
+            Abort("A completed run could not be recorded.");
+            return;
+        }
+    } else if (Runs::Elapsed()>=raceSeconds) cutoffObserved=true;
+    else if (startedRun<0 && now-raceStartedAt>12) {
+        Abort("The local race did not start.");
+        return;
+    }
+    if (!p.terminal && (cutoffObserved || (finishDetectedAt<0 && now-raceStartedAt>=raceSeconds+12))) {
+        p.terminal=true;
+        Enqueue("DNF|"+session+"|"+roundNumber);
+    }
+    if (p.terminal) { window.visible=true; lastUi=-100; }
+}
+
+void PrepareResults() {
+    array<string> names, recordings;
+    for (uint i=0; i<players.length(); i++) {
+        Participant@ p=players[i];
+        if (p.finish<=0) continue;
+        p.ghost=int(names.length());
+        names.insertLast(p.name);
+        recordings.insertLast(p.replay);
+    }
+    replayPlanned=names.length()>=2;
+    if (replayPlanned && !Replay::PrepareGhosts(names,recordings)) {
+        Abort("The shared replay could not load. "+Replay::GhostError());
+        return;
+    }
+    Phase(REPLAY_LOADING);
+    Log::Info("PARTY finished players="+names.length());
+}
+
+void StartPlayback() {
+    ShowPlayback();
+    if (replayPlanned && !Replay::StartGhosts()) {
+        Abort("The shared replay could not start. "+Replay::GhostError());
+        return;
+    }
+    Phase(WATCHING);
+    resultHoldAt=replayPlanned?-1:Host::Time();
+    if (replayPlanned) Log::Info("PARTY ghosts="+Replay::GhostCount());
+}
+
+void ShowResults(double now) {
+    double clock=Replay::GhostTime();
+    bool allShown=true;
+    bool revealAll=!replayPlanned || All(5) || resultHoldAt>=0;
+    string shown="";
+    for (uint i=0; i<players.length(); i++) {
+        Participant@ p=players[i];
+        if (p.finish<=0) { shown+=p.name+" - DNF (time limit)\n"; continue; }
+        if (!revealAll && clock+0.001<Replay::GhostDuration(p.ghost)) { allShown=false; continue; }
+        int rank=1;
+        bool tie=false;
+        for (uint j=0; j<players.length(); j++) {
+            if (i==j || players[j].finish<=0) continue;
+            double other=players[j].finish;
+            if (other<p.finish-0.0005) rank++;
+            else if (Math::abs(other-p.finish)<0.0005) tie=true;
+        }
+        string place=rank==1?"1st":rank==2?"2nd":rank==3?"3rd":"4th";
+        shown+=p.name+" - "+place+"  "+formatFloat(p.finish,"",0,3)+" s"+(tie?" (tie)":"")+"\n";
+    }
+    result.text=shown;
+    if (resultHoldAt<0 && allShown) {
+        resultHoldAt=now;
+        Log::Info("PARTY results hold started");
+    }
+    if (resultHoldAt>=0 && !Me().done && now-resultHoldAt>=RESULTS_HOLD_SECONDS) {
+        Me().done=true;
+        Enqueue("DONE|"+session+"|"+roundNumber);
+    }
+    if (Hosting() && All(4) && TransportIdle()) HostAdvanceParty();
+    else if (!Hosting() && Me().done && nextRoundQueued) AdvanceParty();
+    else if (now-phaseSince>raceSeconds+180) Abort("A participant did not finish showing results.");
+}
+
 void GroupRound() {
     double now=Host::Time();
-    if(phase==BUILD_LOADING) {
-        if(PartyStage::BuildReady()) {
-            array<string>@ offered=PartyStage::Offers();array<string>@ icons=PartyStage::OfferIcons();
-            for(uint i=0;i<3 && i<offered.length();i++) choices[i].label=offered[i];
-            for(uint i=0;i<3 && i<icons.length();i++) choiceIcons[i].path=icons[i];
-            if(offered.length()==3) Log::Info("PARTY offers="+offered[0]+"|"+offered[1]+"|"+offered[2]);
-            buildDeadline=now+buildSeconds;Phase(BUILD);
-        } else if(now-phaseSince>60) NativeFail("Loading build phase");
+    if (phase==BUILD_LOADING) {
+        if (Host::MapNumber()!=openingMap && Editor::IsOpen() && !Editor::IsTesting() &&
+            int(Editor::Pieces().length())==basePieceCount+int(additions.length())) {
+            raceFile=RemoveMap(raceFile);
+            fixedPieces=Editor::Pieces();
+            Hud::HideEditor(true);
+            SelectOffers();
+            buildDeadline=now+buildSeconds;
+            Phase(BUILD);
+        } else if (now-phaseSince>60) Abort("The build phase did not load.");
     }
-    if(phase==BUILD) {
-        for(uint i=0;i<players.length();i++) if(players[i].placed && !players[i].applied) {
-            if(!PartyStage::Append(players[i].piece)) {NativeFail("Shared object");return;}players[i].applied=true;
+    if (phase==BUILD) {
+        if (!Editor::IsOpen() || Editor::IsTesting()) { Abort("The track editor was closed."); return; }
+        for (uint i=0; i<players.length(); i++) {
+            Participant@ p=players[i];
+            if (!p.placed || p.applied) continue;
+            int index;
+            array<double> transform;
+            array<int>@ previous=Editor::Selection();
+            if (!DecodePlacement(p.piece,index,transform)) { Abort("Invalid shared object."); return; }
+            int id=SpawnOffer(index,transform);
+            if (id<0) { Abort("A shared object could not be placed."); return; }
+            fixedPieces.insertLast(id);
+            Editor::Select(previous);
+            p.applied=true;
         }
-        if(!ownPlaced && now>=buildDeadline) {GroupSubmit();if(!ownPlaced) {NativeFail("Object placement deadline");return;}}
-        if(Hosting() && All(0) && TransportIdle()) GroupOpenRace();
-        else if(!Hosting() && All(0) && pendingMap!="") {
-            if(!PartyStage::SetSnapshot(pendingMap)) {NativeFail("Shared track");return;}
-            mapHash=PartyStage::Digest(pendingMap);pendingMap="";
-            if(!PartyStage::OpenRace(roundNumber)) {NativeFail("Loading race");return;}Phase(RACE_LOADING);
+        if (!ownPlaced && now>=buildDeadline) {
+            GroupSubmit();
+            if (!ownPlaced) { Abort("No valid object was placed before the deadline."); return; }
         }
-        else if(now-phaseSince>buildSeconds+60) Abort("Not all participants placed their objects.");
-    }
-    if(phase==RACE_LOADING) {
-        if(!Me().ready && PartyStage::RaceReady()) {Me().ready=true;Me().readyHash=mapHash;Enqueue("READY|"+session+"|"+roundNumber+"|"+mapHash);}
-        if(Hosting() && All(1) && TransportIdle()) {Enqueue("GO|"+session+"|"+roundNumber);countdownAt=now+10;Phase(COUNTDOWN);}
-        else if(now-phaseSince>120) Abort("Not all participants loaded the same track.");
-    }
-    if(phase==COUNTDOWN && (Race::IsActive() || now>=countdownAt)) {
-        if(!PartyStage::StartRace()) {NativeFail("Starting race");return;}
-        raceRestarts=Race::Restarts();inactiveSince=-1;Phase(RACING);window.visible=false;
-    }
-    if(phase==RACING) {
-        if(ownReplay=="") {
-            string recording=PartyStage::FinishedReplay();
-            if(recording!="") {
-                ownReplay=recording;Me().replay=recording;ownTimedOut=!Json::Bool(recording,"?PartyFinished",true);
-                if(ownTimedOut) result.text="DNF - Time limit reached.";
-                window.visible=true;lastUi=-100;SendBlob("R",recording);
+        if (All(0) && TransportIdle()) {
+            for (uint i=0; i<players.length(); i++) {
+                string item=MapItem(players[i].piece);
+                if (item=="") { Abort("Could not assemble the round map."); return; }
+                additions.insertLast(item);
             }
-            else if(Race::Restarts()!=raceRestarts) {Abort("The race restarted outside Party Mode.");return;}
-            else if(now-phaseSince>raceSeconds+20) {Abort("The recording was not available after the deadline.");return;}
-        }
-        if(All(2)) {
-            array<string> ids,recordings;
-            for(uint i=0;i<players.length();i++) {ids.insertLast(players[i].id);recordings.insertLast(players[i].replay);}
-            if(!PartyStage::PrepareReplayGroup(ids,recordings)) {NativeFail("Preparing participant replays");return;}
-            Phase(REPLAY_LOADING);
-        } else if(now-phaseSince>raceSeconds+180) Abort("Not all participant recordings arrived.");
+            if (!OpenRoundRace()) { Abort("The round map could not open."); return; }
+            Log::Info("PARTY map="+mapHash+" items="+(basePieceCount+int(additions.length())));
+        } else if (now-phaseSince>buildSeconds+90) Abort("Not all participants placed an object.");
     }
-    if(phase==REPLAY_LOADING) {
-        if(!Me().replayReady && PartyStage::ReplayReady()) {Me().replayReady=true;Enqueue("REPLAY_READY|"+session+"|"+roundNumber);}
-        if(Hosting() && All(3) && TransportIdle()) {
-            Enqueue("WATCH|"+session+"|"+roundNumber);if(!PartyStage::StartReplay()) {NativeFail("Starting replay");return;}Phase(WATCHING);
-        } else if(now-phaseSince>120) Abort("Not all participant ghosts loaded.");
-    }
-    if(phase==WATCHING) {
-        double clock=PartyStage::ReplayClock(),lastFinish=0;string shown="";
-        for(uint i=0;i<players.length();i++) {
-            bool finished=PartyStage::ReplayFinished(int(i));double time=PartyStage::FinishTime(int(i));
-            if(finished) lastFinish=Max(lastFinish,time);
-            if(forceReplayReveal || !finished || clock>=time) {
-                int rank=1;bool tie=false;
-                for(uint j=0;j<players.length();j++) if(j!=i && PartyStage::ReplayFinished(int(j))) {
-                    double other=PartyStage::FinishTime(int(j));if(other<time-0.0005) rank++;else if(Math::abs(other-time)<0.0005) tie=true;
+    if (phase==RACE_LOADING) {
+        if (Race::IsActive() && Host::MapNumber()!=openingMap) { Abort("Use Ready in Party Mode to start."); return; }
+        if (!raceLoaded && Host::MapNumber()!=openingMap && Race::OnTrack() &&
+            Race::TrackKey().findFirst("custom:local:")==0) {
+            raceLoaded=true;
+            buildFile=RemoveMap(buildFile);
+            lastUi=-100;
+            for (uint i=0; i<players.length(); i++) {
+                if (players[i].ready && players[i].readyHash!=mapHash) {
+                    Abort("A participant loaded a different track.");
+                    return;
                 }
-                string place=rank==1?"1st":rank==2?"2nd":rank==3?"3rd":"4th";
-                shown+=players[i].name+(finished?" - "+place+"  "+formatFloat(time,"",0,3)+" s"+(tie?" (tie)":""):" - DNF (time limit)")+"\n";
-                if(!players[i].revealed) {players[i].revealed=true;Log::Info("PARTY reveal participant="+players[i].id+" playback="+clock+" finish="+time+" reachedGoal="+finished);}
             }
         }
-        result.text=shown;
-        if(!ownDone && (forceReplayReveal || All(5) || clock>=lastFinish)) {
-            forceReplayReveal=forceReplayReveal || All(5);
-            if(!PartyStage::HoldReplay()) {NativeFail("Holding results");return;}
-            ownDone=true;Me().done=true;phaseSince=now;lastUi=-100;Enqueue("DONE|"+session+"|"+roundNumber);
-            Log::Info("PARTY results hold started; lastFinish="+lastFinish+" seconds=5");
-        }
-        if(Hosting() && ownDone && now-phaseSince>=RESULTS_HOLD_SECONDS && TransportIdle()) HostAdvanceParty();
-        else if(!Hosting() && ownDone && nextRoundQueued && now-phaseSince>=RESULTS_HOLD_SECONDS) AdvanceParty();
-        else if(clock<0 && now-phaseSince>10 && !ownDone) Abort("The replay stopped unexpectedly.");
-        else if(ownDone && now-phaseSince>120) Abort("Not all participants completed the replay.");
+        if (Hosting() && All(1) && TransportIdle()) {
+            Enqueue("GO|"+session+"|"+roundNumber);
+            StartLocalRace();
+        } else if (!raceLoaded && now-phaseSince>90) Abort("The local race did not load.");
     }
+    if (phase==RACING) {
+        UpdateLocalResult(now);
+        if (phase!=RACING) return;
+        if (All(2)) PrepareResults();
+        else if (now-raceStartedAt>raceSeconds+180) Abort("Not all participant results arrived.");
+    }
+    if (phase==REPLAY_LOADING) {
+        if (!Me().replayReady && (!replayPlanned || Replay::GhostsReady())) {
+            Me().replayReady=true;
+            Enqueue("REPLAY_READY|"+session+"|"+roundNumber);
+        }
+        if (Hosting() && All(3) && TransportIdle()) {
+            Enqueue("WATCH|"+session+"|"+roundNumber);
+            StartPlayback();
+        } else if (now-phaseSince>120) Abort("Not all participant replays loaded.");
+    }
+    if (phase==WATCHING) ShowResults(now);
 }
 void GroupUpdate() {
     if(create.Clicked()) {noticeUntil=0;ResetTransport();players.resize(0);Together::CreateLobby(Together::Friends,4);}
@@ -233,12 +389,17 @@ void GroupUpdate() {
     ReceiveTransport();
     if(start.Clicked()) {
         if(!Hosting() || !Compatible()) Notice("A party needs 2–4 players with the same plugin version.");
-        else {noticeUntil=0;string token=PartyStage::Digest(Together::LobbyId()+"|"+Host::Time()).substr(0,24);Enqueue("START|"+token+"|"+raceSeconds+"|"+Roster()+"|"+roundLimit+"|"+buildSeconds);Begin(token);}
+        else {noticeUntil=0;string token=Data::Digest(Together::LobbyId()+"|"+Host::Time()).substr(0,24);Enqueue("START|"+token+"|"+raceSeconds+"|"+Roster()+"|"+roundLimit+"|"+buildSeconds);Begin(token);}
     }
-    if(nextRound.Clicked() && Hosting() && phase==WATCHING && ownDone && roundNumber<roundLimit) HostAdvanceParty();
+    if (nextRound.Clicked()) HostAdvanceParty();
     if(phase==BUILD && !ownPlaced) {
-        for(uint i=0;i<3;i++) if(choices[i].Clicked() && selected<0) {if(PartyStage::Choose(i)==0) NativeFail("Object selection");else selected=int(i);}
+        for(uint i=0;i<3;i++) if(choices[i].Clicked() && selected<0) {if(!ChooseOffer(int(i))) Notice("The selected object could not be placed.");}
         if(commit.Clicked()) GroupSubmit();
+    }
+    if (readyButton.Clicked() && phase==RACE_LOADING && raceLoaded && !Me().ready) {
+        Me().ready=true;
+        Me().readyHash=mapHash;
+        Enqueue("READY|"+session+"|"+roundNumber+"|"+mapHash);
     }
     if(sessionActive && phase!=STOPPED) GroupRound();
     PumpTransport();if(Host::Time()-lastUi>0.2) {lastUi=Host::Time();Refresh();}

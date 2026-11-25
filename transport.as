@@ -7,33 +7,34 @@ class PartyLink {
     array<string> queue;
 }
 array<PartyLink@> links;
-array<string> sendQueue; // Private legacy Solo does not use the network.
 PartyLink@ Link(const string &in id) {
     for(uint i=0;i<links.length();i++) if(links[i].id==id) return links[i];
     return null;
 }
-void ResetTransport() { links.resize(0); sendQueue.resize(0); }
+void ResetTransport() { links.resize(0); }
 bool TransportIdle() {
     for(uint i=0;i<links.length();i++) if(links[i].queue.length()>0) return false;
     return true;
 }
 void Enqueue(const string &in message) {
     for(uint i=0;i<links.length();i++) {
-        if(links[i].queue.length()>=16000 || message.length()>640) {Abort("Party message queue is full.");return;}
+        if(links[i].queue.length()>=16000 || message.length()>700) {Abort("Party message queue is full.");return;}
         links[i].queue.insertLast(message);
     }
 }
 void SendBlob(const string &in kind,const string &in text) {
-    string packed=PartyStage::Pack(text);
+    string packed=Data::Pack(text);
     if(packed=="" || packed.length()>1500000) {Abort("Party recording is too large.");return;}
-    Enqueue("B|"+session+"|"+roundNumber+"|"+kind+"|"+packed.length()+"|"+PartyStage::Digest(text));
-    for(uint offset=0;offset<packed.length();offset+=512) Enqueue("C|"+offset+"|"+packed.substr(offset,512));
+    Enqueue("B|"+session+"|"+roundNumber+"|"+kind+"|"+packed.length()+"|"+Data::Digest(text));
+    // 640-byte chunks remain under the host's 768-byte payload ceiling after
+    // addressing and sequencing, with fewer acknowledged round trips.
+    for(uint offset=0;offset<packed.length();offset+=640) Enqueue("C|"+offset+"|"+packed.substr(offset,640));
     Enqueue("E");
 }
 void Logical(PartyLink@ link,const string &in message) {
     array<string>@ p=message.split("|");
     if(p[0]=="B") {
-        if(p.length()!=6 || p[1]!=session || parseInt(p[2])!=roundNumber || link.kind!="" || (p[3]!="P" && p[3]!="M" && p[3]!="R") || p[4].findFirstNotOf("0123456789")>=0 || p[4].length()>7 || parseInt(p[4])<1 || parseInt(p[4])>1500000 || p[5].length()!=64) {Abort("Invalid party transfer.");return;}
+        if(p.length()!=6 || p[1]!=session || parseInt(p[2])!=roundNumber || link.kind!="" || (p[3]!="P" && p[3]!="R") || p[4].findFirstNotOf("0123456789")>=0 || p[4].length()>7 || parseInt(p[4])<1 || parseInt(p[4])>1500000 || p[5].length()!=64) {Abort("Invalid party transfer.");return;}
         link.kind=p[3];link.length=parseInt(p[4]);link.hash=p[5];link.blob="";return;
     }
     if(p[0]=="C") {
@@ -42,8 +43,8 @@ void Logical(PartyLink@ link,const string &in message) {
     }
     if(p[0]=="E") {
         if(p.length()!=1 || link.kind=="" || link.blob.length()!=uint(link.length)) {Abort("Incomplete party data.");return;}
-        string raw=PartyStage::Unpack(link.blob),kind=link.kind;link.kind="";link.blob="";
-        if(raw=="" || PartyStage::Digest(raw)!=link.hash) {Abort("Party data could not be verified.");return;}
+        string raw=Data::Unpack(link.blob),kind=link.kind;link.kind="";link.blob="";
+        if(raw=="" || Data::Digest(raw)!=link.hash) {Abort("Party data could not be verified.");return;}
         GroupBlob(link.id,kind,raw);return;
     }
     GroupControl(link.id,p);
