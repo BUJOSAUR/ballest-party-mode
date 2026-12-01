@@ -1,5 +1,5 @@
 // One party, repeated local races of the same cumulative PROTOTIP snapshot.
-const string VERSION = "0.5.0";
+const string VERSION = "0.5.1";
 const double RESULTS_HOLD_SECONDS = 5;
 const int MENU=0, BUILD_LOADING=1, BUILD=2, RACE_LOADING=3, RACING=5, REPLAY_LOADING=6, WATCHING=7, STOPPED=8;
 const int PARTY_DONE=13;
@@ -36,6 +36,8 @@ UI::Button@ joinButton;
 UI::Button@ start;
 UI::Button@ leave;
 UI::Button@ commit;
+UI::Button@ resetScale;
+UI::Button@ showResultsButton;
 UI::Button@ skipReplay;
 UI::Button@ nextRound;
 UI::Text@ buildLegend;
@@ -105,6 +107,7 @@ void Abort(const string &in reason)
     ResetTransport();
     CloseCourse(true);
     Together::LeaveLobby();
+    sessionActive=false;
     Hud::HideGame(false);
     raceHud.visible=false;
     Log::Error("PARTY stopped: " + reason);
@@ -137,6 +140,8 @@ void Refresh()
 {
     Participant@ mine=Me();
     bool myResult=mine !is null && mine.terminal;
+    int playerResults=0;
+    for (uint i=0; i<players.length(); i++) if (players[i].terminal) playerResults++;
     bool showRaceHud=phase==RACING && !myResult;
     if (raceHud.visible!=showRaceHud) raceHud.visible=showRaceHud;
     if (showRaceHud)
@@ -193,13 +198,19 @@ void Refresh()
     }
     bool showCommit=phase==BUILD && selected>=0 && !ownPlaced;
     if (commit.visible!=showCommit) commit.visible=showCommit;
+    resetScale.visible=showCommit;
     readyButton.visible=phase==RACE_LOADING && raceLoaded && !mine.ready;
+    showResultsButton.visible=Hosting() && All(2) &&
+        (phase==REPLAY_LOADING || (phase==WATCHING && replayPlanned && resultHoldAt<0));
     skipReplay.visible=phase==WATCHING && replayPlanned && resultHoldAt<0;
     nextRound.visible=phase==WATCHING && Hosting() && All(4) && roundNumber<roundLimit;
     buildLegend.visible=phase==BUILD;
     string help;
     if (phase==MENU) help=Compatible()?"Players connected. The host can start the party.":"Invite friends or enter an invite code. 2-4 players including the host.";
-    else if (phase==BUILD) help="Move the camera freely while this panel stays visible. Move, rotate and scale your object, then select Lock in object.";
+    else if (phase==BUILD) help=ownPlaced?"Object locked. Everyone's objects appear on the shared race map.":"Move, rotate and scale your object. Lock in applies the 90-110% limit.";
+    else if (phase==RACE_LOADING && raceLoaded) help="Use Ready here. The race starts when everyone is ready.";
+    else if (phase==RACING && myResult) help="Results and recordings received: "+playerResults+"/"+players.length()+".";
+    else if (phase==REPLAY_LOADING) help="Loading everyone's ghosts. If playback is unavailable, the round continues with results.";
     else if (phase==WATCHING && resultHoldAt>=0)
         help=(roundNumber>=roundLimit?"Session complete in ":"Next round in ")+int(Math::ceil(Max(0.0,RESULTS_HOLD_SECONDS-(Host::Time()-resultHoldAt))))+" s.";
     else if (phase==WATCHING) {
@@ -254,7 +265,7 @@ void Main()
     @start=window.AddButton("Start"); @leave=window.AddButton("End Party"); window.NewRow();
     for (uint i=0;i<3;i++) { @choiceIcons[i]=window.AddImage("",32,32); @choices[i]=window.AddButton("Object "+(i+1)); }
     window.NewRow(); @buildLegend=window.AddText("EDITOR CONTROLS   W  Move    E  Rotate    R  Scale",17); window.NewRow();
-    @commit=window.AddButton("Lock in object"); @readyButton=window.AddButton("Ready"); @skipReplay=window.AddButton("Vote to Skip Replay"); @nextRound=window.AddButton("Next Round"); window.NewRow(); @result=window.AddText("",21);
+    @commit=window.AddButton("Lock in object"); @resetScale=window.AddButton("Reset scale"); @readyButton=window.AddButton("Ready"); @skipReplay=window.AddButton("Vote to Skip Replay"); @showResultsButton=window.AddButton("Show results"); @nextRound=window.AddButton("Next Round"); window.NewRow(); @result=window.AddText("",21);
     @menu=UI::AddMenuButton("ballest party mode"); @footer=UI::AddFooterButton("party mode"); window.visible=false;
     @raceHud=UI::CreateWindow(); raceHud.SetAnchor(0.5f,0.095f); raceHud.SetPivot(0.5f,0); raceHud.SetOffset(0,0);
     raceHud.SetBackground(0.035f,0.05f,0.075f,0.85f); raceHud.SetPadding(14,10);

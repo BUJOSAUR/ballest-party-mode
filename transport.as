@@ -2,7 +2,7 @@
 // Each remote participant has independent sequencing, acknowledgements and blob state.
 class PartyLink {
     string id, version, kind, hash, blob;
-    int length=0, tx=1, rx=1;
+    int length=0, tx=1, rx=1, pendingAck=0;
     double seen=-100, sent=-100, outstanding=-1;
     array<string> queue;
 }
@@ -62,7 +62,7 @@ void ReceiveTransport() {
         }
         if(p[0]!="D7" || p.length()<4 || phase==STOPPED) continue;
         int sequence=parseInt(p[2]);if(sequence<1 || sequence>link.rx) continue;
-        Together::SendPluginMessage("A7|"+from+"|"+sequence);
+        if (sequence>link.pendingAck) link.pendingAck=sequence;
         if(sequence!=link.rx) continue;
         link.rx++;uint offset=message.findFirst("|",message.findFirst("|",3)+1);
         Logical(link,message.substr(offset+1));
@@ -70,12 +70,20 @@ void ReceiveTransport() {
 }
 void PumpTransport() {
     double now=Host::Time();
+    // ACKs and payloads share the same Manager rate limit. Retry an ACK
+    // first if the previous frame had no room to send it.
+    for (uint i=0; i<links.length(); i++) {
+        PartyLink@ link=links[i];
+        if (link.pendingAck==0) continue;
+        if (!Together::SendPluginMessage("A7|"+link.id+"|"+link.pendingAck)) return;
+        link.pendingAck=0;
+    }
     for(uint i=0;i<links.length();i++) {
         PartyLink@ link=links[i];if(link.queue.length()==0) continue;
         if(link.outstanding>=0 && now-link.outstanding>90) {Abort("A participant stopped responding.");return;}
-        // Steam lobby messages are reliable here. Keep one packet in flight,
-        // but do not add a tenth-of-a-second delay to every replay chunk.
-        if(now-link.sent<0.03) continue;
+        // A newly acknowledged chunk can go immediately. Space out retries
+        // so an in-flight packet cannot monopolize lobby message capacity.
+        if(now-link.sent<0.45) continue;
         if(Together::SendPluginMessage("D7|"+link.id+"|"+link.tx+"|"+link.queue[0])) {link.sent=now;if(link.outstanding<0) link.outstanding=now;}
     }
 }

@@ -12,6 +12,7 @@ string baseBeforeItems, baseAfterItems, buildFile, raceFile;
 string expectedRaceKey;
 double startX, startY, startZ, finishX, finishY, finishZ;
 int pieceId=-1, openingMap=-1;
+array<double> draftTransform;
 int basePieceCount=0;
 
 // Return the close of a JSON object/array, ignoring brackets in quoted strings.
@@ -147,6 +148,7 @@ bool OpenRoundRace() {
     string mapSuffix=".balledit";
     expectedRaceKey="custom:local:"+raceFile.substr(mapPrefix.length(),raceFile.length()-mapPrefix.length()-mapSuffix.length());
     Hud::HideEditor(false);
+    Hud::HideGame(true);
     Phase(RACE_LOADING);
     return true;
 }
@@ -183,6 +185,38 @@ bool ChooseOffer(int choice) {
     pieceId=SpawnOffer(offers[choice],transform);
     if (pieceId<0) return false;
     selected=choice;
+    draftTransform=transform;
+    return true;
+}
+
+bool ReadOfferTransform(array<double> &out v) {
+    v.resize(9);
+    return pieceId>=0 && Editor::GetLocation(pieceId,v[0],v[1],v[2]) &&
+        Editor::GetRotation(pieceId,v[3],v[4],v[5]) && Editor::GetScale(pieceId,v[6],v[7],v[8]);
+}
+
+bool ClampOfferScale(array<double> &inout v) {
+    bool changed=false;
+    for (uint i=6; i<9; i++) {
+        double value=v[i];
+        if (!(value>=0.9 && value<=1.1)) {
+            v[i]=value<0.9?0.9:value>1.1?1.1:1.0;
+            changed=true;
+        }
+    }
+    return changed;
+}
+
+bool ResetOfferScale() {
+    array<double> v;
+    if (selected<0 || !ReadOfferTransform(v)) return false;
+    v[6]=v[7]=v[8]=1.0;
+    array<int> old={pieceId};
+    array<string> classes={catalogue[offers[selected]].classPath};
+    array<int>@ made=Editor::ReplacePieces(old,classes,v,false);
+    if (made.length()!=1) return false;
+    pieceId=made[0];
+    draftTransform=v;
     return true;
 }
 
@@ -202,13 +236,16 @@ string CaptureOffer() {
     array<int>@ current=Editor::Pieces();
     if (current.length()!=fixedPieces.length()+1) return "";
     for (uint i=0; i<fixedPieces.length(); i++) if (current.find(fixedPieces[i])<0) return "";
-    array<double> v(9);
-    if (!Editor::GetLocation(pieceId,v[0],v[1],v[2]) || !Editor::GetRotation(pieceId,v[3],v[4],v[5]) ||
-        !Editor::GetScale(pieceId,v[6],v[7],v[8]) || !ValidTransform(offers[selected],v)) return "";
+    array<double> v;
+    if (!ReadOfferTransform(v)) return "";
+    bool clamped=ClampOfferScale(v);
+    if (!ValidTransform(offers[selected],v)) return "";
     string packet=""+offers[selected];
     for (uint i=0; i<v.length(); i++) packet+="|"+formatFloat(v[i],"",0,6);
-    fixedPieces.insertLast(pieceId);
-    Editor::Select(array<int>());
+    if (clamped) {
+        Notice("Object locked. Its scale was adjusted to 90-110% for the shared map.");
+        Log::Info("PARTY placement scale clamped");
+    }
     return packet;
 }
 
