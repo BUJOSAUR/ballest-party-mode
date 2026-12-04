@@ -2,17 +2,19 @@
 class Offer {
     string name, icon, classPath, beforeTransform, afterTransform;
     double radius;
+    array<double> bounds;
 }
 
 array<Offer@> catalogue;
 array<int> offers;
 array<string> additions;
-array<int> fixedPieces;
 string baseBeforeItems, baseAfterItems, buildFile, raceFile;
 string expectedRaceKey;
 double startX, startY, startZ, finishX, finishY, finishZ;
+// PROTOTIP's goal faces along X. Keep just the opening and its immediate sides clear.
+const array<double> finishHalf={115,400,400};
 int pieceId=-1, openingMap=-1;
-array<double> draftTransform;
+array<double> safeTransform;
 int basePieceCount=0;
 
 // Return the close of a JSON object/array, ignoring brackets in quoted strings.
@@ -65,6 +67,7 @@ bool LoadCatalogue() {
     if (catalogue.length()>=3) return true;
     array<Offer@> entries;
     array<string>@ rows=Plugins::ReadFile("maps/object-catalogue.txt").split("\n");
+    array<string>@ bounds=Plugins::ReadFile("maps/object-bounds.txt").split("\n");
     for (uint i=0; i<rows.length(); i++) {
         if (rows[i]=="" || rows[i][0]==35) continue;
         // The last field is a native map item with default object properties.
@@ -75,6 +78,10 @@ bool LoadCatalogue() {
         offer.name=rows[i].substr(0,a);
         offer.icon=rows[i].substr(a+1,b-a-1);
         offer.radius=parseFloat(rows[i].substr(b+1,c-b-1));
+        if (entries.length()>=bounds.length()) return false;
+        array<string>@ box=bounds[entries.length()].split("|");
+        if (box.length()!=6) return false;
+        for (uint j=0;j<6;j++) offer.bounds.insertLast(parseFloat(box[j]));
         string item=rows[i].substr(c+1);
         string cls=Json::String(item,"actorToSpawn");
         int first=cls.findFirst("'"), last=cls.findLast("'");
@@ -97,6 +104,12 @@ string MapSnapshot() {
     return baseBeforeItems+(additions.length()>0?","+join(additions,","):"")+baseAfterItems;
 }
 
+string BuildSnapshot() {
+    // Native base items stay in the scene but are outside the editor's editable pieces.
+    string map=join(MapSnapshot().split("\"bIsBaseItem\": false"),"\"bIsBaseItem\": true");
+    return join(map.split("\"bIsBaseItem\":false"),"\"bIsBaseItem\":true");
+}
+
 string RemoveMap(const string &in file) {
     if (file=="" || Tracks::RemoveTemporaryMap(file)) return "";
     Log::Warn("Party Mode could not remove a temporary map.");
@@ -105,6 +118,7 @@ string RemoveMap(const string &in file) {
 
 void ClearPresentation() {
     Replay::StopGhosts();
+    RemoveReplayBalls();
     Camera::Release();
     Race::HideBall(false);
     Hud::HideGame(false);
@@ -113,7 +127,7 @@ void ClearPresentation() {
 
 void CloseCourse(bool toMenu) {
     ClearPresentation();
-    ClearRunSamples();
+    ResetRaceClock();
     Race::ContinuousRespawn(false);
     if (toMenu && !UI::MainMenuShown()) Together::Leave();
     buildFile=RemoveMap(buildFile);
@@ -124,13 +138,12 @@ void CloseCourse(bool toMenu) {
 bool OpenBuild() {
     ClearPresentation();
     Race::ContinuousRespawn(false);
-    buildFile=Tracks::CreateTemporaryMap(session+"-build-"+roundNumber,MapSnapshot());
+    buildFile=Tracks::CreateTemporaryMap(session+"-build-"+roundNumber,BuildSnapshot());
     if (buildFile=="") return false;
     array<string>@ paths=Together::SavedMaps();
     openingMap=Host::MapNumber();
     Together::HostNextEditor(false);
     pieceId=-1;
-    fixedPieces.resize(0);
     for (uint i=0; i<paths.length(); i++) {
         string path=paths[i];
         if (path.length()>buildFile.length() && path.substr(path.length()-buildFile.length())==buildFile)
@@ -158,17 +171,40 @@ void SelectOffers() {
     string seed=Data::Digest(session+"|"+roundNumber+"|"+Together::OwnId());
     array<int> pool;
     for (uint i=0; i<catalogue.length(); i++) pool.insertLast(int(i));
-    string labels="";
+    string labels="", images="";
     for (uint i=0; i<3; i++) {
         uint pick=uint(parseUInt(seed.substr(i*8,8),16)) % pool.length();
         offers.insertLast(pool[pick]);
         pool.removeAt(pick);
         Offer@ offer=catalogue[offers[i]];
-        choices[i].label=offer.name;
-        choiceIcons[i].path=offer.icon;
-        labels+=(i==0?"":"|")+offer.name;
+        string label=OfferLabel(offer.name);
+        choiceLabels[i].text=label;
+        choicePreviews[i].icon=offer.icon;
+        choicePreviews[i].SetTooltip(label);
+        labels+=(i==0?"":"|")+label;
+        images+=(i==0?"":"|")+offer.icon;
     }
     Log::Info("PARTY offers="+labels);
+    Log::Info("PARTY previews="+images);
+}
+
+string OfferLabel(string name) {
+    array<string> prefixes={"Bevel_TC ","Bevel_F ","Bevel_H ","Bevel_C ","Bevel_T ","Bevel_P ","Q ","H ","M "};
+    array<string> readable={"Tall Corner ","Beveled ","Half Bevel ","Corner ","Tall Bevel ","", "Quarter ","Half ",""};
+    for (uint i=0; i<prefixes.length(); i++) {
+        if (name.findFirst(prefixes[i])==0) { name=readable[i]+name.substr(prefixes[i].length()); break; }
+    }
+    name=join(name.split("Curve1"),"Track Curve");
+    name=join(name.split("Curve2"),"Banked Curve");
+    name=join(name.split("SideRamp"),"Side Ramp");
+    name=join(name.split("RingKicker"),"Ring Ramp");
+    name=join(name.split("RingScoop"),"Ring Scoop");
+    name=join(name.split("CScoop"),"Corner Scoop");
+    name=join(name.split("SCurve"),"S-Curve ");
+    name=join(name.split("Kicker1"),"Jump Ramp");
+    name=join(name.split("Kicker2"),"Steep Jump Ramp");
+    name=join(name.split("Kicker"),"Jump Ramp");
+    return name;
 }
 
 int SpawnOffer(int index, const array<double> &in transform) {
@@ -179,14 +215,20 @@ int SpawnOffer(int index, const array<double> &in transform) {
 
 bool ChooseOffer(int choice) {
     if (choice<0 || choice>=int(offers.length()) || selected>=0) return false;
-    // Separate initial locations by roster order so untouched choices do not overlap.
-    double y=startY-715.0-350.0*Index(Together::OwnId());
-    array<double> transform={startX+455,y,startZ+32,0,0,0,1,1,1};
+    array<double> transform=InitialOfferTransform(offers[choice]);
     pieceId=SpawnOffer(offers[choice],transform);
     if (pieceId<0) return false;
     selected=choice;
-    draftTransform=transform;
+    safeTransform=transform;
     return true;
+}
+
+array<double> InitialOfferTransform(int index) {
+    // Separate initial locations by roster order so untouched choices do not overlap.
+    double y=startY-715.0-350.0*Index(Together::OwnId());
+    array<double> transform={startX+455,y,startZ+32,0,0,0,1,1,1};
+    if (!ValidTransform(index,transform)) transform[0]=finishX-catalogue[index].radius-finishHalf[0]-25;
+    return transform;
 }
 
 bool ReadOfferTransform(array<double> &out v) {
@@ -195,16 +237,14 @@ bool ReadOfferTransform(array<double> &out v) {
         Editor::GetRotation(pieceId,v[3],v[4],v[5]) && Editor::GetScale(pieceId,v[6],v[7],v[8]);
 }
 
-bool ClampOfferScale(array<double> &inout v) {
-    bool changed=false;
-    for (uint i=6; i<9; i++) {
-        double value=v[i];
-        if (!(value>=0.9 && value<=1.1)) {
-            v[i]=value<0.9?0.9:value>1.1?1.1:1.0;
-            changed=true;
-        }
-    }
-    return changed;
+void RestrictBuildSelection() {
+    array<int>@ current=Editor::Selection();
+    if (current.length()==0) return;
+    bool keepDraft=!ownPlaced && pieceId>=0 && current.find(pieceId)>=0;
+    if (keepDraft && current.length()==1) return;
+    array<int> allowed;
+    if (keepDraft) allowed.insertLast(pieceId);
+    Editor::Select(allowed);
 }
 
 bool ResetOfferScale() {
@@ -216,36 +256,60 @@ bool ResetOfferScale() {
     array<int>@ made=Editor::ReplacePieces(old,classes,v,false);
     if (made.length()!=1) return false;
     pieceId=made[0];
-    draftTransform=v;
+    if (ValidTransform(offers[selected],v)) safeTransform=v;
     return true;
 }
 
 bool ValidTransform(int index, const array<double> &in v) {
     if (index<0 || index>=int(catalogue.length()) || v.length()!=9) return false;
     for (uint i=0; i<v.length(); i++) {
-        double limit=i<3?1000000.0:i<6?3600.0:1.100001;
+        double limit=i<3?1000000.0:i<6?3600.0:100.0;
         if (!(v[i]>=-limit && v[i]<=limit)) return false;
     }
-    if (v[6]<0.899999 || v[7]<0.899999 || v[8]<0.899999) return false;
-    double x=v[0]-finishX, y=v[1]-finishY, z=v[2]-finishZ;
-    double clearance=500+catalogue[index].radius*Max(v[6],Max(v[7],v[8]));
-    return x*x+y*y+z*z>=clearance*clearance;
+    if (Math::abs(v[6])<0.001 || Math::abs(v[7])<0.001 || Math::abs(v[8])<0.001) return false;
+    return !BlocksFinish(catalogue[index].bounds,v);
 }
 
-string CaptureOffer() {
-    array<int>@ current=Editor::Pieces();
-    if (current.length()!=fixedPieces.length()+1) return "";
-    for (uint i=0; i<fixedPieces.length(); i++) if (current.find(fixedPieces[i])<0) return "";
-    array<double> v;
-    if (!ReadOfferTransform(v)) return "";
-    bool clamped=ClampOfferScale(v);
-    if (!ValidTransform(offers[selected],v)) return "";
-    string packet=""+offers[selected];
-    for (uint i=0; i<v.length(); i++) packet+="|"+formatFloat(v[i],"",0,6);
-    if (clamped) {
-        Notice("Object locked. Its scale was adjusted to 90-110% for the shared map.");
-        Log::Info("PARTY placement scale clamped");
+bool BlocksFinish(const array<double> &in bounds,const array<double> &in v) {
+    const double degrees=0.017453292519943295;
+    double sp=Math::sin(v[3]*degrees), cp=Math::cos(v[3]*degrees);
+    double sy=Math::sin(v[4]*degrees), cy=Math::cos(v[4]*degrees);
+    double sr=Math::sin(v[5]*degrees), cr=Math::cos(v[5]*degrees);
+    // Columns are the object's local axes in world space, including its pitch and roll.
+    array<double> axes={cp*cy,cp*sy,sp, sr*sp*cy-cr*sy,sr*sp*sy+cr*cy,-sr*cp,
+                        -cr*sp*cy-sr*sy,-cr*sp*sy+sr*cy,cr*cp};
+    array<double> delta={v[0]-finishX,v[1]-finishY,v[2]-finishZ};
+    array<double> half(3);
+    for (uint i=0;i<3;i++) {
+        half[i]=bounds[3+i]*Math::abs(v[6+i]);
+        for (uint j=0;j<3;j++) delta[j]+=axes[3*i+j]*bounds[i]*v[6+i];
     }
+    // Separating-axis test between the rotated object bounds and the goal box.
+    for (uint i=0;i<3;i++) {
+        double objectSpan=0, finishSpan=0, projected=0;
+        for (uint j=0;j<3;j++) {
+            objectSpan+=half[j]*Math::abs(axes[3*j+i]);
+            finishSpan+=finishHalf[j]*Math::abs(axes[3*i+j]);
+            projected+=delta[j]*axes[3*i+j];
+        }
+        if (Math::abs(delta[i])>=finishHalf[i]+objectSpan || Math::abs(projected)>=half[i]+finishSpan) return false;
+        uint j=(i+1)%3,k=(i+2)%3;
+        for (uint a=0;a<3;a++) {
+            double x=axes[3*a+j],y=axes[3*a+k];
+            if (Math::abs(x)+Math::abs(y)<0.000001) continue;
+            double span=finishHalf[j]*Math::abs(y)+finishHalf[k]*Math::abs(x);
+            for (uint b=0;b<3;b++) if (a!=b)
+                span+=half[b]*Math::abs(axes[3*b+k]*x-axes[3*b+j]*y);
+            if (Math::abs(delta[k]*x-delta[j]*y)>=span) return false;
+        }
+    }
+    return true;
+}
+
+string EncodePlacement(int index, const array<double> &in transform) {
+    if (!ValidTransform(index,transform)) return "";
+    string packet=""+index;
+    for (uint i=0; i<transform.length(); i++) packet+="|"+formatFloat(transform[i],"",0,9);
     return packet;
 }
 
@@ -282,14 +346,10 @@ string MapItem(const string &in packet) {
         XYZ(v[0],v[1],v[2])+"},\"scale3D\":"+XYZ(v[6],v[7],v[8])+"}}"+catalogue[index].afterTransform;
 }
 
-void ShowPlayback() {
+void ShowCourseOverview() {
     Hud::HideGame(true);
     Race::HideBall(true);
-    if (Camera::Take()) {
-        double x=(startX+finishX)*0.5, y=(startY+finishY)*0.5, z=(startZ+finishZ)*0.5+180;
-        double dx=finishX-startX, dy=finishY-startY;
-        double distance=Max(2500,Math::sqrt(dx*dx+dy*dy)*0.8);
-        Camera::Set(x-distance*0.22,y-distance*0.62,z+distance*0.42,-33,70,68);
-    }
+    // Wide oblique view of PROTOTIP, with the goal left and the near start right.
+    if (Camera::Take()) Camera::Set(-2700,-5300,11550,-39,68,76);
     window.visible=true;
 }

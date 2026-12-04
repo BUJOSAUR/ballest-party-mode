@@ -1,6 +1,8 @@
 // One party, repeated local races of the same cumulative PROTOTIP snapshot.
-const string VERSION = "0.5.1";
+const string VERSION = "0.5.11";
+const string GAME_FONT = "/Game/UI/Fonts/CocogoosePro.CocogoosePro";
 const double RESULTS_HOLD_SECONDS = 5;
+const int MIN_BUILD_SECONDS=5;
 const int MENU=0, BUILD_LOADING=1, BUILD=2, RACE_LOADING=3, RACING=5, REPLAY_LOADING=6, WATCHING=7, STOPPED=8;
 const int PARTY_DONE=13;
 int roundLimit=10;
@@ -20,8 +22,13 @@ UI::FooterButton@ footer;
 UI::Text@ status;
 UI::Text@ detail;
 UI::Text@ result;
-UI::Window@ raceHud;
+UI::Window@ timerHud;
+UI::Window@ picker;
+UI::Window@ confirmEnd;
+UI::Window@ raceVotePanel;
 UI::Text@ remainingText;
+UI::Text@ raceVoteStatus;
+UI::Text@ pickerTitle;
 UI::Text@ durationLabel;
 UI::TextInput@ durationInput;
 UI::Button@ durationApply;
@@ -35,14 +42,18 @@ UI::Button@ copyCode;
 UI::Button@ joinButton;
 UI::Button@ start;
 UI::Button@ leave;
+UI::Button@ closeEnded;
+UI::Button@ cancelLeave;
+UI::Button@ confirmLeave;
 UI::Button@ commit;
 UI::Button@ resetScale;
 UI::Button@ showResultsButton;
 UI::Button@ skipReplay;
+UI::Button@ skipRace;
 UI::Button@ nextRound;
 UI::Text@ buildLegend;
-array<UI::Button@> choices(3);
-array<UI::Image@> choiceIcons(3);
+array<UI::Text@> choiceLabels(3);
+array<UI::Button@> choicePreviews(3);
 int phase=MENU, roundNumber=0, selected=-1;
 string session, ownerId, lobbyId, errorText, mapHash, notice;
 double noticeUntil=0, phaseSince=0, buildDeadline=0, lastHello=-100, lastUi=-100, leftSince=-1;
@@ -50,6 +61,11 @@ bool sessionActive=false, ownPlaced=false, nextRoundQueued=false;
 int appliedLayout=-1;
 
 bool Hosting() { return Together::IsLobbyOwner(); }
+bool CanEndParty()
+{
+    return phase!=STOPPED && Together::LobbyState()=="in lobby" && Hosting() &&
+        (!sessionActive || ownerId==Together::OwnId());
+}
 bool CanSetDuration() { return phase==MENU && (Together::LobbyState()!="in lobby" || Hosting()); }
 void SetDuration(int seconds)
 {
@@ -68,14 +84,14 @@ void SetRounds(int count)
 void SetBuildDuration(int seconds)
 {
     if (!CanSetDuration()) return;
-    if (seconds<10 || seconds>600) { Notice("Enter a whole number from 10 to 600 seconds."); return; }
+    if (seconds<MIN_BUILD_SECONDS || seconds>600) { Notice("Enter 5-600 seconds."); return; }
     buildSeconds=seconds; buildInput.value=""+seconds;
     if (Hosting()) Together::SetLobbyData("party_build_seconds",""+seconds);
 }
 void ApplyBuildDuration()
 {
     string text=buildInput.typed;
-    if (text=="" || text.length()>3 || text.findFirstNotOf("0123456789")>=0) { Notice("Enter a whole number from 10 to 600 seconds."); return; }
+    if (text=="" || text.length()>3 || text.findFirstNotOf("0123456789")>=0) { Notice("Enter 5-600 seconds."); return; }
     SetBuildDuration(parseInt(text));
 }
 void ApplyRounds()
@@ -96,8 +112,10 @@ void Notice(const string &in text)
 }
 void Phase(int value)
 {
+    if (phase==BUILD && value!=BUILD) ClearBuildPreviews();
     phase=value; phaseSince=Host::Time(); lastUi=-100;
     if (value==RACE_LOADING) result.text="";
+    if (value!=RACING) raceVotePanel.visible=false;
     Log::Info("PARTY phase=" + value + " round=" + roundNumber);
 }
 void Abort(const string &in reason)
@@ -109,20 +127,20 @@ void Abort(const string &in reason)
     Together::LeaveLobby();
     sessionActive=false;
     Hud::HideGame(false);
-    raceHud.visible=false;
+    timerHud.visible=false;
+    picker.visible=false;
+    confirmEnd.visible=false;
     Log::Error("PARTY stopped: " + reason);
     window.visible=true;
 }
 void NewRound(int number)
 {
-    string previous=result.text;
-    int previousRound=roundNumber;
     roundNumber=number;
     selected=-1;
     ownPlaced=false;
     nextRoundQueued=false;
     mapHash="";
-    result.text=number>1 && previous!="" ? "Previous round "+previousRound+":\n"+previous : "";
+    result.text="";
     GroupNewRound();
     if (!OpenBuild()) { Abort("The round could not open in the track editor."); return; }
     Phase(BUILD_LOADING);
@@ -143,11 +161,23 @@ void Refresh()
     int playerResults=0;
     for (uint i=0; i<players.length(); i++) if (players[i].terminal) playerResults++;
     bool showRaceHud=phase==RACING && !myResult;
-    if (raceHud.visible!=showRaceHud) raceHud.visible=showRaceHud;
-    if (showRaceHud)
-    {
-        string remaining="TIME LEFT  "+int(Math::ceil(Max(0.0,raceSeconds-PartyRaceElapsed())))+" s";
-        if (remainingText.text!=remaining) remainingText.text=remaining;
+    string round="Round "+roundNumber+"/"+roundLimit;
+    double now=Host::Time();
+    string remaining;
+    if (phase==BUILD && !ownPlaced) remaining=round+"   |   Build  "+int(Math::ceil(Max(0.0,buildDeadline-now)))+" s";
+    if (showRaceHud) remaining=round+"   |   "+int(Math::ceil(Max(0.0,raceSeconds-PartyRaceElapsed())))+" s left";
+    if (phase==WATCHING && resultHoldAt>=0) remaining=(roundNumber>=roundLimit?"Party complete in ":"Next round in ")+
+        int(Math::ceil(Max(0.0,RESULTS_HOLD_SECONDS-(now-resultHoldAt))))+" s";
+    if (timerHud.visible!=(remaining!="")) timerHud.visible=remaining!="";
+    if (remainingText.text!=remaining) remainingText.text=remaining;
+    bool voteOpen=CanVoteSkipRace();
+    if (raceVotePanel.visible!=voteOpen) raceVotePanel.visible=voteOpen;
+    if (voteOpen) {
+        int eligible;
+        int votes=RaceSkipVotes(eligible);
+        string voteText="Skip race   "+votes+"/"+eligible;
+        if (raceVoteStatus.text!=voteText) raceVoteStatus.text=voteText;
+        skipRace.visible=!mine.raceSkipVote;
     }
     durationLabel.text="Race duration: "+raceSeconds+" s"+(CanSetDuration()?" (1-600 s)":"");
     durationLabel.visible=phase==MENU;
@@ -157,46 +187,45 @@ void Refresh()
     roundsLabel.visible=phase==MENU;
     roundsInput.visible=CanSetDuration(); roundsApply.visible=CanSetDuration();
     for(uint i=0;i<3;i++) roundsPresets[i].visible=CanSetDuration();
-    buildLabel.text="Build duration: "+buildSeconds+" s"+(CanSetDuration()?" (10-600 s)":"");
+    buildLabel.text="Build duration: "+buildSeconds+" s";
     buildLabel.visible=phase==MENU;
     buildInput.visible=CanSetDuration(); buildApply.visible=CanSetDuration();
     for(uint i=0;i<3;i++) buildPresets[i].visible=CanSetDuration();
-    string text="Ballest Party Mode\n";
+    string text;
     if (phase==MENU) {
-        text+=Together::LobbyState()=="in lobby" ? "Party: "+players.length()+"/4 players (2 required)" : "Create a party or join friends.";
+        text="Ballest Party Mode";
+        if (Together::LobbyState()=="in lobby") text+="   "+players.length()+"/4";
         if (Together::LobbyState()=="in lobby") for(uint i=0;i<players.length();i++) {
             PartyLink@ link=players[i].id==Together::OwnId()?null:Link(players[i].id);
             bool connected=players[i].id==Together::OwnId() || (link !is null && link.version==VERSION && Host::Time()-link.seen<=15);
             text+="\n"+(i==0?"HOST  ":"PLAYER  ")+players[i].name+(players[i].id==Together::OwnId()?" (you)":"")+(connected?" - ready":" - connecting");
         }
     }
-    if (phase==BUILD_LOADING) text+="Loading PROTOTIP - Round "+roundNumber+"/"+roundLimit;
-    if (phase==BUILD) text+="Round "+roundNumber+"/"+roundLimit+" - "+(ownPlaced?"Waiting for all participants":"Choose and place one object: "+int(Math::ceil(Max(0.0,buildDeadline-Host::Time())))+" s");
-    if (phase==RACE_LOADING) text+=!raceLoaded?"Loading the race...":mine.ready?"Waiting for everyone to be Ready":"Ready to race?";
-    if (phase==RACING) text+=!myResult ? "Race to the finish" : (mine.finish<=0?"Time limit reached - DNF":"Run complete")+"\nWaiting for all participants. Results are hidden.";
-    if (phase==REPLAY_LOADING) text+="Preparing the replay...";
-    if (phase==WATCHING) text+="Round "+roundNumber+"/"+roundLimit+(resultHoldAt>=0?" - Results":" - Replay");
-    if (phase==PARTY_DONE) text+="Party complete - "+roundLimit+" rounds";
+    if (phase==BUILD_LOADING) text=round+"   |   Loading build";
+    if (phase==BUILD) text=ownPlaced?"Object locked":"Build";
+    if (phase==RACE_LOADING) text=round+"   |   "+(!raceLoaded?"Loading race":mine.ready?"Waiting for Ready":"Ready to race?");
+    if (phase==RACING) text=round+"   |   "+(!myResult?"Racing":mine.finish<=0?"DNF":"Finished");
+    if (phase==REPLAY_LOADING) text=round+"   |   Loading replay";
+    if (phase==WATCHING) text=round+(resultHoldAt>=0?"   |   Results":"   |   Replay");
+    if (phase==PARTY_DONE) text="Party complete   |   "+roundLimit+" rounds";
     if (phase==STOPPED) text+="Party ended: "+errorText;
     if (status.text!=text) status.text=text;
     bool inMenu=phase==MENU;
     bool showCreate=inMenu && Together::LobbyState()!="in lobby";
     bool showInvite=inMenu && Hosting(), showCopy=inMenu && Together::LobbyState()=="in lobby";
-    bool showStart=inMenu && Hosting(), showLeave=Together::LobbyState()=="in lobby" || phase==STOPPED;
+    bool showStart=inMenu && Hosting(), showLeave=CanEndParty() && !showRaceHud;
     if (create.visible!=showCreate) create.visible=showCreate;
     if (invite.visible!=showInvite) invite.visible=showInvite;
     if (copyCode.visible!=showCopy) copyCode.visible=showCopy;
-    if (code.visible!=inMenu) code.visible=inMenu;
-    if (joinButton.visible!=inMenu) joinButton.visible=inMenu;
+    if (code.visible!=showCreate) code.visible=showCreate;
+    if (joinButton.visible!=showCreate) joinButton.visible=showCreate;
     if (start.visible!=showStart) start.visible=showStart;
     if (leave.visible!=showLeave) leave.visible=showLeave;
-    for (uint i=0;i<3;i++)
-    {
-        bool showChoice=phase==BUILD && selected<0 && !ownPlaced;
-        if (choices[i].visible!=showChoice) choices[i].visible=showChoice;
-        if (choiceIcons[i].visible!=(showChoice && choiceIcons[i].path!="")) choiceIcons[i].visible=showChoice && choiceIcons[i].path!="";
-    }
-    bool showCommit=phase==BUILD && selected>=0 && !ownPlaced;
+    closeEnded.visible=phase==STOPPED;
+    bool showChoice=phase==BUILD && selected<0 && !ownPlaced && !confirmEnd.visible;
+    picker.visible=showChoice;
+    if (showChoice) pickerTitle.text=Editor::IsOpen()?"Choose your object":"Return to the editor to choose";
+    bool showCommit=phase==BUILD && selected>=0 && !ownPlaced && Editor::IsOpen();
     if (commit.visible!=showCommit) commit.visible=showCommit;
     resetScale.visible=showCommit;
     readyButton.visible=phase==RACE_LOADING && raceLoaded && !mine.ready;
@@ -204,54 +233,59 @@ void Refresh()
         (phase==REPLAY_LOADING || (phase==WATCHING && replayPlanned && resultHoldAt<0));
     skipReplay.visible=phase==WATCHING && replayPlanned && resultHoldAt<0;
     nextRound.visible=phase==WATCHING && Hosting() && All(4) && roundNumber<roundLimit;
-    buildLegend.visible=phase==BUILD;
+    buildLegend.visible=showCommit;
     string help;
-    if (phase==MENU) help=Compatible()?"Players connected. The host can start the party.":"Invite friends or enter an invite code. 2-4 players including the host.";
-    else if (phase==BUILD) help=ownPlaced?"Object locked. Everyone's objects appear on the shared race map.":"Move, rotate and scale your object. Lock in applies the 90-110% limit.";
-    else if (phase==RACE_LOADING && raceLoaded) help="Use Ready here. The race starts when everyone is ready.";
-    else if (phase==RACING && myResult) help="Results and recordings received: "+playerResults+"/"+players.length()+".";
-    else if (phase==REPLAY_LOADING) help="Loading everyone's ghosts. If playback is unavailable, the round continues with results.";
-    else if (phase==WATCHING && resultHoldAt>=0)
-        help=(roundNumber>=roundLimit?"Session complete in ":"Next round in ")+int(Math::ceil(Max(0.0,RESULTS_HOLD_SECONDS-(Host::Time()-resultHoldAt))))+" s.";
-    else if (phase==WATCHING) {
+    if (phase==MENU && !Compatible()) help="2-4 players";
+    else if (phase==BUILD && !ownPlaced && !Editor::IsOpen()) help="Return to the editor to place your object";
+    else if (phase==RACING && myResult) help=playerResults+"/"+players.length()+" runs in";
+    else if (phase==WATCHING && resultHoldAt<0) {
         int votes=0; for(uint i=0;i<players.length();i++) if(players[i].skip) votes++;
-        help="Placings appear as each ghost crosses the finish. Skip replay: "+votes+"/"+players.length()+" votes.";
+        help="Skip votes  "+votes+"/"+players.length();
     }
-    else if (phase==PARTY_DONE) help="Final round results. Select End Party to return to the main menu.";
-    else if (showRaceHud) help="Retry as often as you need. Your clock keeps running.";
-    else help="Rounds continue automatically.";
     if (phase==MENU && Together::LobbyState()!="none" && Together::LobbyState()!="in lobby")
         help="Connecting: "+Together::LobbyState();
     if (Host::Time()<noticeUntil && phase!=STOPPED) help=notice;
     if (detail.text!=help) detail.text=help;
-    bool compactReplay=phase==WATCHING || phase==PARTY_DONE;
-    int wantedLayout=compactReplay?1:0;
-    if (appliedLayout!=wantedLayout && compactReplay)
+    detail.visible=help!="";
+    result.visible=result.text!="" && (phase==WATCHING || phase==PARTY_DONE);
+    int wantedLayout=inMenu?0:1;
+    if (appliedLayout!=wantedLayout && !inMenu)
     {
         window.SetAnchor(1,0.04f); window.SetPivot(1,0); window.SetOffset(-24,0);
-        status.SetWidth(380); detail.SetWidth(380); result.SetWidth(380);
+        status.SetWidth(290); detail.SetWidth(290); result.SetWidth(290);
     }
     else if (appliedLayout!=wantedLayout)
     {
         window.SetAnchor(0.5f,0.08f); window.SetPivot(0.5f,0); window.SetOffset(0,0);
-        status.SetWidth(600); detail.SetWidth(600); result.SetWidth(600);
+        status.SetWidth(420); detail.SetWidth(420); result.SetWidth(420);
     }
     appliedLayout=wantedLayout;
-    // The native editor already owns its cursor. Requesting another UI cursor
-    // changes input mode and locks its free camera, so leave it alone in BUILD.
-    UI::SetCursorVisible(window.visible && phase!=BUILD);
+    // The editor and the native pre-race menu supply their own cursors.
+    UI::SetCursorVisible((window.visible || confirmEnd.visible) && (inMenu || phase==STOPPED || phase==WATCHING ||
+        phase==REPLAY_LOADING || phase==PARTY_DONE || (phase==RACING && myResult)));
+}
+void StylePanel(UI::Window@ panel, float x, float y) {
+    panel.SetFont(GAME_FONT,"Regular");
+    panel.SetAnchor(x,y); panel.SetPivot(x,y==0.5f?0.5f:0);
+    panel.SetBackground(0.019f,0.023f,0.029f,0.94f);
+    panel.SetCornerRadius(8); panel.SetPadding(12,9);
+}
+void Highlight(UI::Button@ button) {
+    button.SetBackground(0.75f,1.0f,0.0f,1.0f);
+    button.SetTextColor(0.02f,0.025f,0.02f,1.0f);
+    button.SetCornerRadius(5);
 }
 void Main()
 {
-    @window=UI::CreateWindow(); window.SetAnchor(0.5f,0.08f); window.SetPivot(0.5f,0);
-    window.SetBackground(0.035f,0.05f,0.075f,0.95f); window.SetPadding(20,16);
-    @status=window.AddText("Ballest Party Mode",22); window.NewRow();
-    @detail=window.AddText("",15); window.NewRow();
-    status.SetWidth(600); status.SetWrap(true); detail.SetWidth(600); detail.SetWrap(true);
+    CreateBuildPreviewLabels();
+    @window=UI::CreateWindow(); StylePanel(window,0.5f,0.08f);
+    @status=window.AddText("Ballest Party Mode",19); status.SetColor(0.76f,1.0f,0.12f,1); window.NewRow();
+    @detail=window.AddText("",13); window.NewRow();
+    status.SetWrap(true); detail.SetWrap(true);
     @create=window.AddButton("Host Party"); @invite=window.AddButton("Invite Friend"); @copyCode=window.AddButton("Copy Invite Code"); window.NewRow();
     @durationLabel=window.AddText("Race duration: 60 s",17); window.NewRow();
     @durationPresets[0]=window.AddButton("30 s"); @durationPresets[1]=window.AddButton("60 s"); @durationPresets[2]=window.AddButton("90 s");
-    @durationInput=window.AddTextInput(100,"Seconds"); durationInput.clearOnSubmit=false; durationInput.value="60";
+    @durationInput=window.AddTextInput(100,"Race seconds"); durationInput.clearOnSubmit=false; durationInput.value="60";
     @durationApply=window.AddButton("Apply"); window.NewRow();
     @roundsLabel=window.AddText("Multiplayer rounds: 10",17); window.NewRow();
     @roundsPresets[0]=window.AddButton("5 rounds"); @roundsPresets[1]=window.AddButton("10 rounds"); @roundsPresets[2]=window.AddButton("20 rounds");
@@ -259,17 +293,46 @@ void Main()
     @roundsApply=window.AddButton("Set Rounds"); window.NewRow();
     @buildLabel=window.AddText("Build duration: 60 s",17); window.NewRow();
     @buildPresets[0]=window.AddButton("30 s"); @buildPresets[1]=window.AddButton("60 s"); @buildPresets[2]=window.AddButton("120 s");
-    @buildInput=window.AddTextInput(100,"Seconds"); buildInput.clearOnSubmit=false; buildInput.value="60";
+    @buildInput=window.AddTextInput(100,"Build seconds"); buildInput.clearOnSubmit=false; buildInput.value="60";
     @buildApply=window.AddButton("Set Build Time"); window.NewRow();
-    @code=window.AddTextInput(400,"BPM1: invite code"); code.clearOnSubmit=false; @joinButton=window.AddButton("Join Party"); window.NewRow();
-    @start=window.AddButton("Start"); @leave=window.AddButton("End Party"); window.NewRow();
-    for (uint i=0;i<3;i++) { @choiceIcons[i]=window.AddImage("",32,32); @choices[i]=window.AddButton("Object "+(i+1)); }
-    window.NewRow(); @buildLegend=window.AddText("EDITOR CONTROLS   W  Move    E  Rotate    R  Scale",17); window.NewRow();
-    @commit=window.AddButton("Lock in object"); @resetScale=window.AddButton("Reset scale"); @readyButton=window.AddButton("Ready"); @skipReplay=window.AddButton("Vote to Skip Replay"); @showResultsButton=window.AddButton("Show results"); @nextRound=window.AddButton("Next Round"); window.NewRow(); @result=window.AddText("",21);
+    @code=window.AddTextInput(250,"BPM1: invite code"); code.clearOnSubmit=false; @joinButton=window.AddButton("Join Party"); window.NewRow();
+    @start=window.AddButton("Start"); @leave=window.AddButton("End Party");
+    @closeEnded=window.AddButton("Close"); window.NewRow();
+    @buildLegend=window.AddText("W Move    E Rotate    R Scale",13); window.NewRow();
+    @commit=window.AddButton("Lock in object"); @resetScale=window.AddButton("Reset scale"); @readyButton=window.AddButton("Ready"); @skipReplay=window.AddButton("Vote to Skip Replay"); @showResultsButton=window.AddButton("Show results"); @nextRound=window.AddButton("Next Round"); window.NewRow(); @result=window.AddText("",16); result.SetWrap(true);
+    Highlight(start); Highlight(commit); Highlight(readyButton);
     @menu=UI::AddMenuButton("ballest party mode"); @footer=UI::AddFooterButton("party mode"); window.visible=false;
-    @raceHud=UI::CreateWindow(); raceHud.SetAnchor(0.5f,0.095f); raceHud.SetPivot(0.5f,0); raceHud.SetOffset(0,0);
-    raceHud.SetBackground(0.035f,0.05f,0.075f,0.85f); raceHud.SetPadding(14,10);
-    @remainingText=raceHud.AddText("TIME LEFT  60 s",26); raceHud.visible=false;
+    @timerHud=UI::CreateWindow(); StylePanel(timerHud,0.5f,0.095f);
+    timerHud.SetBackground(0.019f,0.023f,0.029f,0.82f); timerHud.SetPadding(10,5); timerHud.SetBlocksClicks(false);
+    @remainingText=timerHud.AddText("",16); timerHud.visible=false;
+    @raceVotePanel=UI::CreateWindow(); StylePanel(raceVotePanel,1,0.12f);
+    raceVotePanel.SetOffset(-24,0); raceVotePanel.zOrder=145;
+    @raceVoteStatus=raceVotePanel.AddText("Skip race",16); raceVotePanel.NewRow();
+    @skipRace=raceVotePanel.AddButton("Vote to Skip Race"); Highlight(skipRace);
+    raceVotePanel.visible=false;
+    @picker=UI::CreateWindow(); StylePanel(picker,0.5f,0.5f); picker.SetPadding(18,14); picker.SetRowGap(10); picker.zOrder=145;
+    const float previewWidth=196, labelWidth=206, gap=12;
+    @pickerTitle=picker.AddText("Choose your object",24); pickerTitle.SetWidth(3*labelWidth+2*gap); pickerTitle.SetAlign(1);
+    picker.NewRow();
+    for (uint i=0;i<3;i++) {
+        @choicePreviews[i]=picker.AddIconButton("");
+        choicePreviews[i].SetSize(previewWidth,256); choicePreviews[i].SetCornerRadius(6);
+        choicePreviews[i].SetBackground(0.095f,0.115f,0.14f,1);
+        if (i>0) choicePreviews[i].SetGapBefore(gap);
+    }
+    picker.NewRow();
+    for (uint i=0;i<3;i++) {
+        @choiceLabels[i]=picker.AddText("",16);
+        choiceLabels[i].SetWidth(labelWidth); choiceLabels[i].SetAlign(1); choiceLabels[i].SetWrap(true);
+        choiceLabels[i].SetColor(0.76f,1.0f,0.12f,1);
+        if (i>0) choiceLabels[i].SetGapBefore(gap);
+    }
+    picker.visible=false;
+    @confirmEnd=UI::CreateWindow(); StylePanel(confirmEnd,0.5f,0.5f); confirmEnd.zOrder=180;
+    confirmEnd.AddText("End this party?",21); confirmEnd.NewRow();
+    @cancelLeave=confirmEnd.AddButton("Cancel"); Highlight(cancelLeave);
+    @confirmLeave=confirmEnd.AddButton("End Party");
+    confirmEnd.visible=false;
     Refresh();
 }
 void JoinCode()
@@ -290,11 +353,12 @@ void Update(float dt)
         CloseCourse(false); Together::LeaveLobby(); ResetTransport();
         sessionActive=false; session=""; lobbyId="";
         ownerId=""; errorText=""; result.text="";
-        noticeUntil=0; Phase(MENU); window.visible=false; raceHud.visible=false; UI::SetCursorVisible(false);
+        noticeUntil=0; Phase(MENU); window.visible=false; timerHud.visible=false; confirmEnd.visible=false;
+        picker.visible=false; UI::SetCursorVisible(false);
         Log::Info("PARTY HF2 native Exit ended the party");
         return;
     }
-    if (menu.Clicked() || footer.Clicked()) window.visible=!window.visible;
+    if ((menu.Clicked() || footer.Clicked()) && !confirmEnd.visible && (phase!=RACING || Me().terminal)) window.visible=!window.visible;
     if (CanSetDuration())
     {
         for (uint i=0;i<3;i++) if (durationPresets[i].Clicked()) SetDuration(int(i+1)*30);
@@ -309,13 +373,33 @@ void Update(float dt)
         Participant@ mine=Me();
         if (mine !is null && !mine.skip) { mine.skip=true; Enqueue("SKIP|"+session+"|"+roundNumber); }
     }
-    if (leave.Clicked())
+    if (skipRace.Clicked() && CanVoteSkipRace() && !Me().raceSkipVote)
+    {
+        Me().raceSkipVote=true;
+        Enqueue("RACE_SKIP_VOTE|"+session+"|"+roundNumber);
+        lastUi=-100;
+    }
+    if (confirmEnd.visible && !CanEndParty())
+    {
+        confirmEnd.visible=false; window.visible=true; lastUi=-100;
+    }
+    if (leave.Clicked() && CanEndParty() && !confirmEnd.visible)
+    {
+        confirmEnd.visible=true; window.visible=false; picker.visible=false; lastUi=-100;
+    }
+    if (confirmEnd.visible && cancelLeave.Clicked())
+    {
+        confirmEnd.visible=false; window.visible=true; lastUi=-100;
+    }
+    bool endParty=confirmEnd.visible && confirmLeave.Clicked() && CanEndParty();
+    if (endParty || (phase==STOPPED && closeEnded.Clicked()))
     {
         CloseCourse(true); Together::LeaveLobby(); ResetTransport();
         sessionActive=false; session=""; lobbyId="";
         ownerId=""; errorText=""; result.text="";
-        noticeUntil=0; nextRoundQueued=false; Phase(MENU); window.visible=false; raceHud.visible=false; UI::SetCursorVisible(false);
-        Log::Info("PARTY HF3 End Party requested main menu");
+        noticeUntil=0; nextRoundQueued=false; Phase(MENU); window.visible=false; timerHud.visible=false; confirmEnd.visible=false;
+        picker.visible=false; UI::SetCursorVisible(false);
+        Log::Info(endParty?"PARTY HF3 End Party requested main menu":"PARTY closed ended session");
         return;
     }
     GroupUpdate();

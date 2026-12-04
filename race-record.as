@@ -3,7 +3,7 @@
 array<string> runPositions, runRotations, runVelocities, runView, runTimes;
 double runClockStart=-1, lastSample=-1;
 
-void ClearRunSamples() {
+void ResetRaceClock() {
     runPositions.resize(0);
     runRotations.resize(0);
     runVelocities.resize(0);
@@ -58,16 +58,44 @@ void CaptureRaceSample(double time, bool finished=false) {
     runView.insertLast(RotationJson(viewPitch,viewYaw,viewRoll));
 }
 
-string FinishRecording(double finish) {
+string FinishPartyRecording(double finish) {
     CaptureRaceSample(finish,true);
     if (runPositions.length()<2) return "";
+    // The Manager saves the current public appearance with the finished run.
+    // Match the exact temporary course so we never borrow another run's appearance.
+    string nativeRun;
+    for (int i=0; i<Runs::Count(); i++) {
+        if (Runs::TrackKey(i)!=expectedRaceKey || !Runs::IsFinished(i)) continue;
+        nativeRun=Runs::Replay(i);
+        break;
+    }
+    // Manager 0.37 can reuse a run ID after changing maps and skip saving
+    // that attempt. On those rounds use the same player's latest native look.
+    if (nativeRun=="" && Runs::Count()>0) nativeRun=Runs::Replay(0);
+    string look;
+    array<string> fields={"skinMaterial","ghostSkinMaterial","accessory","accessoryGhostMaterial","?SpecialSkinClass","timestamp"};
+    for (uint i=0; i<fields.length(); i++) {
+        string value=Json::String(nativeRun,fields[i]);
+        if (value!="") look+=","+Json::Quote(fields[i])+":"+Json::Quote(value);
+    }
+    if (Json::String(nativeRun,"timestamp")=="") Log::Warn("Party Mode: no native run appearance available");
+    string prefs="ballerSkinPrefs.";
     return "{\"levelName\":"+Json::Quote(Race::TrackName())+
         ",\"bestTime\":"+formatFloat(finish,"",0,6)+",\"username\":"+Json::Quote(Together::OwnName())+
         ",\"locations\":["+join(runPositions,",")+"],\"elapsedTime\":["+join(runTimes,",")+
         "],\"rotation\":["+join(runRotations,",")+"],\"velocities\":["+join(runVelocities,",")+
         "],\"controlRotations\":["+join(runView,",")+
-        "],\"skinMaterial\":\"None\",\"ghostSkinMaterial\":\"None\",\"accessory\":\"None\","+
-        "\"accessoryGhostMaterial\":\"None\",\"?SpecialSkinClass\":\"None\",\"?CheckpointSplits\":[],"+
-        "\"timestamp\":\"1970.01.01-00.00.00\","+
-        "\"steamId\":{\"result\":1},\"ballerSkinPrefs\":{\"bBasicBallTexture\":true,\"bBasicBallGloss\":true,\"basicBallTextureSliderValue\":0}}";
+        "]"+look+",\"?CheckpointSplits\":[],\"steamId\":{\"result\":1},\"ballerSkinPrefs\":{\"bBasicBallTexture\":"+
+        (Json::Bool(nativeRun,prefs+"bBasicBallTexture",true)?"true":"false")+",\"bBasicBallGloss\":"+
+        (Json::Bool(nativeRun,prefs+"bBasicBallGloss",true)?"true":"false")+",\"basicBallTextureSliderValue\":"+
+        formatFloat(Json::Number(nativeRun,prefs+"basicBallTextureSliderValue"),"",0,6)+"}}";
+}
+
+void StartPartyRecording(double now,const string &in username) {
+    runClockStart=now;
+    CaptureRaceSample(0);
+}
+
+void SamplePartyRecording(double elapsed) {
+    CaptureRaceSample(elapsed);
 }

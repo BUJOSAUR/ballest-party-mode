@@ -1,8 +1,16 @@
 class Participant {
     string id,name,piece,replay,readyHash;
-    bool placed=false,ready=false,terminal=false,replayReady=false,done=false,skip=false;
+    bool placed=false,previewed=false,ready=false,terminal=false,replayReady=false,done=false,skip=false;
+    bool raceSkipVote=false,skippedRace=false;
     double finish=-1;
     int ghost=-1;
+    int replayBall=0;
+    double replayDuration=0;
+    int draftSequence=0, draftShape=0, draftObject=-1;
+    double draftSeen=-100;
+    bool draftDirty=false;
+    string draftPacket;
+    array<double> draftTransform, draftSize;
 }
 array<Participant@> players;
 int Index(const string &in id) { for(uint i=0;i<players.length();i++) if(players[i].id==id) return int(i);return -1; }
@@ -51,9 +59,12 @@ bool Compatible() {
 }
 const double REPLAY_LOAD_LIMIT=20;
 bool raceLoaded=false, raceReloading=false, goQueued=false, replayPlanned=false;
-bool replayFailed=false, forceResults=false, recoveringBuild=false;
-double raceStartedAt=0, resultHoldAt=0, buildRecoveryAt=-1, lastDraftRead=0;
+bool replayFailed=false, forceResults=false;
+bool watchQueued=false, fallbackPlayback=false;
+bool raceSkipCommitted=false;
+double raceStartedAt=0, resultHoldAt=0;
 double replayLastClock=0, replayLastProgress=0;
+double replayStartedAt=0;
 int startedRun=-1;
 void GroupNewRound() {
     raceLoaded=false;
@@ -62,32 +73,98 @@ void GroupNewRound() {
     replayPlanned=false;
     replayFailed=false;
     forceResults=false;
-    recoveringBuild=false;
-    buildRecoveryAt=-1;
-    draftTransform.resize(0);
-    ClearRunSamples();
+    watchQueued=false;
+    fallbackPlayback=false;
+    raceSkipCommitted=false;
+    resultHoldAt=-1;
+    ResetDraftBroadcast();
+    safeTransform.resize(0);
+    ResetRaceClock();
     startedRun=-1;
     for (uint i=0; i<players.length(); i++) {
         Participant@ p=players[i];
         p.piece=""; p.replay=""; p.readyHash="";
-        p.placed=false; p.ready=false; p.terminal=false;
+        p.placed=false; p.previewed=false; p.ready=false; p.terminal=false;
         p.replayReady=false; p.done=false; p.skip=false;
-        p.finish=-1; p.ghost=-1;
+        p.raceSkipVote=false; p.skippedRace=false;
+        p.finish=-1; p.ghost=-1; p.replayBall=0; p.replayDuration=0;
+        p.draftSequence=0;
     }
 }
 
-void GroupSubmit() {
+int RaceSkipVotes(int &out eligible) {
+    eligible=0;
+    int votes=0;
+    for (uint i=0; i<players.length(); i++) {
+        Participant@ p=players[i];
+        if (p.terminal) continue;
+        eligible++;
+        if (p.raceSkipVote) votes++;
+    }
+    return votes;
+}
+
+bool CanVoteSkipRace() {
+    if (phase!=RACING || startedRun<0 || raceSkipCommitted) return false;
+    Participant@ mine=Me();
+    return mine !is null && !mine.terminal && (Race::IsPaused() || UI::CursorShown());
+}
+
+void GroupSubmit(bool timedOut=false) {
     if (phase!=BUILD || ownPlaced || Me() is null) return;
-    if (selected<0 && !ChooseOffer(0)) { Notice("The object could not be placed."); return; }
-    string item=CaptureOffer();
+    int index=offers[selected<0?0:selected];
+    array<double> transform;
+    string item;
+    if (selected>=0 && ReadOfferTransform(transform)) item=EncodePlacement(index,transform);
+    if (timedOut && item=="") {
+        item=EncodePlacement(index,safeTransform);
+        if (item=="") item=EncodePlacement(index,InitialOfferTransform(index));
+    }
     if (item=="") {
-        Notice("Keep your selected object in the editor and move it away from the finish area.");
+        Notice("Place the object away from the finish area.");
         return;
     }
     Participant@ p=Me();
-    p.piece=item; p.placed=true; ownPlaced=true;
+    p.piece=item; p.placed=true; p.previewed=true; ownPlaced=true;
     SendBlob("P",item);
-    Log::Info("PARTY committed participant="+p.id+" round="+roundNumber);
+    lastUi=-100;
+    Log::Info("PARTY committed participant="+p.id+" round="+roundNumber+(timedOut?" timeout":" manual"));
+}
+
+void RememberDraft() {
+    array<double> transform;
+    if (ownPlaced || selected<0 || !ReadOfferTransform(transform)) return;
+    if (ValidTransform(offers[selected],transform)) safeTransform=transform;
+}
+
+void ShowLockedPlacements() {
+    // Native paste clears selection. Let an in-flight gizmo drag finish before it runs.
+    if (Input::Down(Input::MouseLeft)) return;
+    for (uint i=0; i<players.length(); i++) {
+        Participant@ p=players[i];
+        if (!p.placed || p.previewed) continue;
+        p.previewed=true;
+        int index;
+        array<double> transform;
+        if (!DecodePlacement(p.piece,index,transform)) continue;
+        array<int>@ current=Editor::Selection();
+        bool draftSelected=!ownPlaced && pieceId>=0 && current.find(pieceId)>=0;
+        // Paste inside the editor's placement bounds, then move the preview to the
+        // confirmed location. A direct paste far from the editor can be unregistered.
+        array<double> spawn=InitialOfferTransform(index);
+        for (uint j=3; j<9; j++) spawn[j]=transform[j];
+        int preview=SpawnOffer(index,spawn);
+        if (preview<0 || !Editor::SetLocation(preview,transform[0],transform[1],transform[2])) {
+            Log::Warn("PARTY locked object preview could not spawn");
+            continue;
+        }
+        if (draftSelected) {
+            array<int> draft={pieceId};
+            Editor::Select(draft);
+        }
+        Log::Info("PARTY locked object shown round="+roundNumber+" participant="+p.id);
+        return;
+    }
 }
 
 void GroupBlob(const string &in from,const string &in kind,const string &in payload) {
@@ -103,6 +180,7 @@ void GroupBlob(const string &in from,const string &in kind,const string &in payl
             return;
         }
         p.piece=payload; p.placed=true;
+        ClearBuildPreview(at);
         return;
     }
     if (kind=="R" && (phase==RACE_LOADING || phase==RACING) && !p.terminal) {
@@ -114,7 +192,6 @@ void GroupBlob(const string &in from,const string &in kind,const string &in payl
             return;
         }
         p.replay=payload.substr(line+1);
-        if (p.replay=="") { Abort("A finisher did not send a recording."); return; }
         p.finish=finish; p.terminal=true;
         return;
     }
@@ -122,17 +199,21 @@ void GroupBlob(const string &in from,const string &in kind,const string &in payl
 }
 
 void StartLocalRace() {
-    if (!raceLoaded || !Race::StartLocal()) { Abort("The local race could not start."); return; }
+    Camera::Release();
+    Race::HideBall(false);
+    UI::SetCursorVisible(false);
     Hud::HideGame(false);
+    if (!raceLoaded || !Race::StartLocal()) { Abort("The local race could not start."); return; }
     raceStartedAt=Host::Time();
     Phase(RACING);
     window.visible=false;
+    confirmEnd.visible=false;
 }
 
 void GroupControl(const string &in from,array<string>@ p) {
     if(p.length()==0 || phase==STOPPED) return;
     if(p[0]=="START") {
-        if(from!=Together::LobbyOwnerId() || Hosting() || sessionActive || !Compatible() || p.length()!=6 || p[3]!=Roster() || p[4].length()>3 || p[4].findFirstNotOf("0123456789")>=0 || parseInt(p[4])<1 || parseInt(p[4])>100 || p[2].length()>3 || p[2].findFirstNotOf("0123456789")>=0 || parseInt(p[2])<1 || parseInt(p[2])>600 || p[5].length()>3 || p[5].findFirstNotOf("0123456789")>=0 || parseInt(p[5])<10 || parseInt(p[5])>600) {Abort("Invalid party start or roster.");return;}
+        if(from!=Together::LobbyOwnerId() || Hosting() || sessionActive || !Compatible() || p.length()!=6 || p[3]!=Roster() || p[4].length()>3 || p[4].findFirstNotOf("0123456789")>=0 || parseInt(p[4])<1 || parseInt(p[4])>100 || p[2].length()>3 || p[2].findFirstNotOf("0123456789")>=0 || parseInt(p[2])<1 || parseInt(p[2])>600 || p[5].length()>3 || p[5].findFirstNotOf("0123456789")>=0 || parseInt(p[5])<MIN_BUILD_SECONDS || parseInt(p[5])>600) {Abort("Invalid party start or roster.");return;}
         if (p[1].length()!=24 || p[1].findFirstNotOf("0123456789abcdefABCDEF")>=0) { Abort("Invalid party identity."); return; }
         raceSeconds=parseInt(p[2]);roundLimit=parseInt(p[4]);buildSeconds=parseInt(p[5]);Begin(p[1]);return;
     }
@@ -155,12 +236,22 @@ void GroupControl(const string &in from,array<string>@ p) {
         goQueued=true;
         return;
     }
-    if (p[0]=="DNF" && p.length()==3 && (phase==RACE_LOADING || phase==RACING) && !sender.terminal) {
-        sender.terminal=true;
+    if (p[0]=="RACE_SKIP_VOTE" && p.length()==3) {
+        if ((phase==RACE_LOADING || phase==RACING) && !sender.terminal) sender.raceSkipVote=true;
         return;
     }
-    if (p[0]=="REPLAY_READY" && p.length()==3 && (phase==RACING || phase==REPLAY_LOADING)) {
-        sender.replayReady=true;
+    if (p[0]=="RACE_SKIP" && p.length()==3 && fromHost) {
+        if (phase==RACE_LOADING || phase==RACING) raceSkipCommitted=true;
+        return;
+    }
+    if (p[0]=="DNF" && (p.length()==3 || (p.length()==4 && p[3]=="vote")) &&
+        (phase==RACE_LOADING || phase==RACING) && !sender.terminal) {
+        sender.terminal=true;
+        sender.skippedRace=p.length()==4;
+        return;
+    }
+    if (p[0]=="REPLAY_READY" && p.length()==3) {
+        if (phase==RACING || phase==REPLAY_LOADING) sender.replayReady=true;
         return;
     }
     if (p[0]=="REPLAY_FAILED" && p.length()==3 &&
@@ -168,8 +259,16 @@ void GroupControl(const string &in from,array<string>@ p) {
         if (Hosting()) replayFailed=true;
         return;
     }
-    if (p[0]=="WATCH" && p.length()==3 && fromHost && phase==REPLAY_LOADING) {
-        if (!replayFailed && Me().replayReady) StartPlayback();
+    if (p[0]=="WATCH" && p.length()==3 && fromHost) {
+        if (phase==RACING || phase==REPLAY_LOADING) watchQueued=true;
+        return;
+    }
+    if (p[0]=="WATCH_LOCAL" && p.length()==3 && fromHost) {
+        if (phase==RACING || phase==REPLAY_LOADING || (phase==WATCHING && replayPlanned && resultHoldAt<0)) {
+            fallbackPlayback=true;
+            replayFailed=false;
+            watchQueued=true;
+        }
         return;
     }
     if (p[0]=="RESULTS" && p.length()==3 && fromHost &&
@@ -183,10 +282,11 @@ void GroupControl(const string &in from,array<string>@ p) {
         nextRoundQueued=true;
         return;
     }
-    Abort("Unexpected party phase message.");
+    Log::Warn("PARTY ignored control " + p[0] + " in phase " + phase + " round=" + roundNumber);
 }
 
 void AdvanceParty() {
+    RemoveReplayBalls();
     if (roundNumber>=roundLimit) {
         Phase(PARTY_DONE);
         window.visible=true;
@@ -209,8 +309,8 @@ void UpdateLocalResult(double now) {
             return;
         }
         startedRun=Race::RunId();
-        runClockStart=now;
-        CaptureRaceSample(0);
+        StartPartyRecording(now,p.name);
+        Log::Info("PARTY race cursor="+(UI::CursorShown()?"shown":"hidden")+" round="+roundNumber);
     }
     if (Race::IsActive() && Race::RunId()>=0 && Race::RunId()!=startedRun) {
         Abort("The race started a new attempt.");
@@ -222,19 +322,17 @@ void UpdateLocalResult(double now) {
     }
     double elapsed=PartyRaceElapsed();
     if (Race::IsComplete() && elapsed<=raceSeconds) {
-        string recording=FinishRecording(elapsed);
-        if (recording=="") {
-            Abort("A completed run had too few replay samples.");
-            return;
-        }
+        string recording=FinishPartyRecording(elapsed);
+        if (recording=="") Log::Warn("PARTY finished without a transferable replay");
         p.finish=elapsed; p.replay=recording; p.terminal=true;
         SendBlob("R",formatFloat(elapsed,"",0,6)+"\n"+recording);
-    } else if (elapsed>=raceSeconds) {
+    } else if (raceSkipCommitted || elapsed>=raceSeconds) {
         p.terminal=true;
-        Enqueue("DNF|"+session+"|"+roundNumber);
-    } else if (Race::IsActive()) CaptureRaceSample(elapsed);
+        p.skippedRace=raceSkipCommitted && elapsed<raceSeconds;
+        Enqueue("DNF|"+session+"|"+roundNumber+(p.skippedRace?"|vote":""));
+    } else if (Race::IsActive()) SamplePartyRecording(elapsed);
     if (p.terminal) {
-        ClearRunSamples();
+        ResetRaceClock();
         Hud::HideGame(true);
         window.visible=true;
         lastUi=-100;
@@ -251,10 +349,12 @@ void ReportReplayFailure(const string &in reason) {
 void ShowResultsOnly() {
     if (replayPlanned || phase!=WATCHING) {
         Replay::StopGhosts();
+        RemoveReplayBalls();
         replayPlanned=false;
-        ShowPlayback();
+        watchQueued=false;
+        ShowCourseOverview();
         if (phase!=WATCHING) Phase(WATCHING);
-        if (resultHoldAt<0) resultHoldAt=Host::Time();
+        resultHoldAt=Host::Time();
         Log::Info("PARTY showing results without replay");
     }
     forceResults=false;
@@ -269,39 +369,81 @@ void HostShowResults() {
 }
 
 void PrepareResults() {
+    if (raceSkipCommitted && Race::IsPaused()) Race::SetPaused(false);
     array<string> names, recordings;
+    bool completeRecordings=true;
     for (uint i=0; i<players.length(); i++) {
         Participant@ p=players[i];
         if (p.finish<=0) continue;
+        if (p.replay=="") {completeRecordings=false;continue;}
         p.ghost=int(names.length());
         names.insertLast(p.name);
         recordings.insertLast(p.replay);
     }
-    replayPlanned=names.length()>=2;
+    replayPlanned=names.length()>0;
+    fallbackPlayback=fallbackPlayback || names.length()==1 || !completeRecordings;
+    if (!replayPlanned) { ShowResultsOnly(); return; }
     Phase(REPLAY_LOADING);
     if (forceResults) { ShowResultsOnly(); return; }
     if (Hosting() && replayFailed) { HostShowResults(); return; }
-    if (replayPlanned && !Replay::PrepareGhosts(names,recordings)) {
+    if (!fallbackPlayback && !Replay::PrepareGhosts(names,recordings)) {
         ReportReplayFailure("could not load: "+Replay::GhostError());
     }
     Log::Info("PARTY finished players="+names.length());
 }
 
+void RemoveReplayBalls() {
+    for (uint i=0;i<players.length();i++) {
+        if (players[i].replayBall!=0) Draw::Remove(players[i].replayBall);
+        players[i].replayBall=0;
+    }
+}
+
+void HostFallbackPlayback() {
+    if (fallbackPlayback && phase==WATCHING) { HostShowResults(); return; }
+    Enqueue("WATCH_LOCAL|"+session+"|"+roundNumber);
+    fallbackPlayback=true;
+    replayFailed=false;
+    StartPlayback();
+}
+
 void StartPlayback() {
-    if (replayPlanned && !Replay::StartGhosts()) {
+    watchQueued=false;
+    int count=0;
+    if (fallbackPlayback) {
+        Replay::StopGhosts();
+        RemoveReplayBalls();
+        for (uint i=0;i<players.length();i++) {
+            Participant@ p=players[i];
+            if (p.ghost<0) continue;
+            p.replayBall=Ghosts::ReplayBall(p.replay);
+            if (p.replayBall==0) {p.ghost=-1;continue;}
+            p.replayDuration=Ghosts::ReplayTime(p.replayBall);
+            Ghosts::PlaceReplayBall(p.replayBall,0);
+            count++;
+        }
+        if (count==0) { ShowResultsOnly(); return; }
+    } else if (!Replay::StartGhosts()) {
         ReportReplayFailure("could not start: "+Replay::GhostError());
         return;
-    }
-    ShowPlayback();
-    Phase(WATCHING);
-    resultHoldAt=replayPlanned?-1:Host::Time();
+    } else count=Replay::GhostCount();
+    ShowCourseOverview();
+    if (phase!=WATCHING) Phase(WATCHING);
+    replayStartedAt=Host::Time();
+    resultHoldAt=-1;
     replayLastClock=0;
     replayLastProgress=Host::Time();
-    if (replayPlanned) Log::Info("PARTY ghosts="+Replay::GhostCount());
+    Log::Info("PARTY ghosts="+count+(fallbackPlayback?" local":" native"));
 }
 
 void ShowResults(double now) {
-    double clock=Replay::GhostTime();
+    double clock=fallbackPlayback?Max(0,now-replayStartedAt):Replay::GhostTime();
+    if (replayPlanned && fallbackPlayback && resultHoldAt<0) {
+        for (uint i=0;i<players.length();i++) {
+            Participant@ p=players[i];
+            if (p.replayBall!=0) Ghosts::PlaceReplayBall(p.replayBall,clock<p.replayDuration?clock:p.replayDuration);
+        }
+    }
     if (clock>replayLastClock) { replayLastClock=clock; replayLastProgress=now; }
     if (replayPlanned && resultHoldAt<0 && now-replayLastProgress>5) {
         ReportReplayFailure("playback stopped advancing");
@@ -312,8 +454,8 @@ void ShowResults(double now) {
     string shown="";
     for (uint i=0; i<players.length(); i++) {
         Participant@ p=players[i];
-        if (p.finish<=0) { shown+=p.name+" - DNF (time limit)\n"; continue; }
-        if (!revealAll && clock+0.001<Replay::GhostDuration(p.ghost)) { allShown=false; continue; }
+        if (p.finish<=0) { shown+=p.name+(p.skippedRace?" - DNF (race skipped)\n":" - DNF (time limit)\n"); continue; }
+        if (!revealAll && p.ghost>=0 && clock+0.001<(fallbackPlayback?p.replayDuration:Replay::GhostDuration(p.ghost))) { allShown=false; continue; }
         int rank=1;
         bool tie=false;
         for (uint j=0; j<players.length(); j++) {
@@ -339,62 +481,35 @@ void ShowResults(double now) {
     else if (now-phaseSince>raceSeconds+180) Abort("A participant did not finish showing results.");
 }
 
-void RestoreBuildChoice() {
-    if (ownPlaced) {
-        int index;
-        array<double> transform;
-        if (DecodePlacement(Me().piece,index,transform)) SpawnOffer(index,transform);
-        return;
-    }
-    if (selected<0 || draftTransform.length()!=9) { selected=-1; return; }
-    pieceId=SpawnOffer(offers[selected],draftTransform);
-    if (pieceId<0) selected=-1;
-}
-
 void GroupRound() {
     double now=Host::Time();
     if (phase==BUILD_LOADING) {
-        if (Host::MapNumber()!=openingMap && Editor::IsOpen() && !Editor::IsTesting() &&
-            int(Editor::Pieces().length())==basePieceCount+int(additions.length())) {
+        if (Host::MapNumber()!=openingMap && Editor::IsOpen() && !Editor::IsTesting()) {
             raceFile=RemoveMap(raceFile);
-            fixedPieces=Editor::Pieces();
             Hud::HideEditor(true);
             SelectOffers();
-            if (recoveringBuild) {
-                RestoreBuildChoice();
-                buildDeadline=Max(buildDeadline,now+10);
-                recoveringBuild=false;
-                Notice("Back in build mode. Use the Party Mode panel to lock in your object.");
-            } else buildDeadline=now+buildSeconds;
+            buildDeadline=now+buildSeconds;
             Phase(BUILD);
+            Log::Info("PARTY build seconds="+buildSeconds+" round="+roundNumber);
         } else if (now-phaseSince>60) Abort("The build phase did not load.");
     }
     if (phase==BUILD) {
-        if (!Editor::IsOpen() || Editor::IsTesting()) {
-            if (buildRecoveryAt<0) buildRecoveryAt=now+0.5;
-            if (now>=buildRecoveryAt) {
-                recoveringBuild=true;
-                buildRecoveryAt=-1;
-                if (!OpenBuild()) { Abort("The round could not return to the editor."); return; }
-                Phase(BUILD_LOADING);
-                window.visible=true;
-                Log::Info("PARTY reopening build after the native editor test");
-            }
-            return;
+        // Freecam can present as an editor test run. The same build level and draft
+        // survive the camera toggle, so only pause editor work until control returns.
+        bool editorActive=Editor::IsOpen() && !Editor::IsTesting();
+        if (editorActive) {
+            RememberDraft();
+            if (!All(0) || !TransportIdle()) ShowLockedPlacements();
         }
-        buildRecoveryAt=-1;
-        if (!ownPlaced && selected>=0 && now-lastDraftRead>=0.15) {
-            array<double> transform;
-            if (ReadOfferTransform(transform)) {
-                ClampOfferScale(transform);
-                draftTransform=transform;
-            }
-            lastDraftRead=now;
-        }
+        UpdateBuildPreviews(now,editorActive);
         if (!ownPlaced && now>=buildDeadline) {
-            GroupSubmit();
-            if (!ownPlaced) { Abort("No valid object was placed before the deadline."); return; }
+            // Read the live transform after the release frame if the timer hits mid-drag.
+            // A held button cannot keep the rest of the party waiting indefinitely.
+            bool dragging=editorActive && selected>=0 && Input::Down(Input::MouseLeft) &&
+                Editor::Selection().find(pieceId)>=0;
+            if (!dragging || now>=buildDeadline+0.65) GroupSubmit(true);
         }
+        if (editorActive) RestrictBuildSelection();
         if (All(0) && TransportIdle()) {
             for (uint i=0; i<players.length(); i++) {
                 string item=MapItem(players[i].piece);
@@ -408,6 +523,8 @@ void GroupRound() {
     if (phase==RACE_LOADING) {
         bool localRace=Race::OnTrack() && !Editor::IsOpen() && Race::TrackKey()==expectedRaceKey;
         if (localRace && (Race::IsActive() || Race::IsComplete()) && !raceReloading) {
+            Camera::Release();
+            Race::HideBall(false);
             if (!Tracks::OpenLocal(raceFile)) { Abort("Could not reload the round after a native start."); return; }
             raceLoaded=false;
             raceReloading=true;
@@ -419,7 +536,7 @@ void GroupRound() {
         if (!raceLoaded && localRace && !Race::IsActive() && !Race::IsComplete()) {
             raceLoaded=true;
             raceReloading=false;
-            Hud::HideGame(true);
+            ShowCourseOverview();
             buildFile=RemoveMap(buildFile);
             lastUi=-100;
             for (uint i=0; i<players.length(); i++) {
@@ -439,13 +556,23 @@ void GroupRound() {
     if (phase==RACING) {
         UpdateLocalResult(now);
         if (phase!=RACING) return;
+        if (Hosting() && !raceSkipCommitted) {
+            int eligible;
+            int votes=RaceSkipVotes(eligible);
+            if (eligible>0 && votes==eligible) {
+                raceSkipCommitted=true;
+                Enqueue("RACE_SKIP|"+session+"|"+roundNumber);
+                Log::Info("PARTY voted to skip race round="+roundNumber);
+            }
+        }
         if (All(2)) PrepareResults();
         else if (now-raceStartedAt>raceSeconds+180) Abort("Not all participant results arrived.");
     }
     if (phase==REPLAY_LOADING) {
         if (forceResults) ShowResultsOnly();
-        else if (Hosting() && (replayFailed || now-phaseSince>REPLAY_LOAD_LIMIT)) HostShowResults();
-        else if (!Me().replayReady && !replayFailed && (!replayPlanned || Replay::GhostsReady())) {
+        else if (watchQueued && (fallbackPlayback || (!replayFailed && Replay::GhostsReady()))) StartPlayback();
+        else if (Hosting() && (replayFailed || now-phaseSince>REPLAY_LOAD_LIMIT)) HostFallbackPlayback();
+        else if (!Me().replayReady && !replayFailed && (fallbackPlayback || Replay::GhostsReady())) {
             Me().replayReady=true;
             Enqueue("REPLAY_READY|"+session+"|"+roundNumber);
         }
@@ -456,7 +583,8 @@ void GroupRound() {
     }
     if (phase==WATCHING) {
         if (forceResults) ShowResultsOnly();
-        else if (Hosting() && replayFailed) HostShowResults();
+        else if (watchQueued && fallbackPlayback && replayPlanned && resultHoldAt<0) StartPlayback();
+        else if (Hosting() && replayFailed) HostFallbackPlayback();
         ShowResults(now);
     }
 }
@@ -477,7 +605,7 @@ void GroupUpdate() {
         string count=Together::LobbyData("party_rounds");
         if(count.length()>0 && count.length()<=3 && count.findFirstNotOf("0123456789")<0 && parseInt(count)>=1 && parseInt(count)<=100) roundLimit=parseInt(count);
         string shared=Together::LobbyData("party_race_seconds");if(shared.length()>0 && shared.length()<=3 && shared.findFirstNotOf("0123456789")<0 && parseInt(shared)>=1 && parseInt(shared)<=600) raceSeconds=parseInt(shared);
-        string build=Together::LobbyData("party_build_seconds");if(build.length()>0 && build.length()<=3 && build.findFirstNotOf("0123456789")<0 && parseInt(build)>=10 && parseInt(build)<=600) buildSeconds=parseInt(build);
+        string build=Together::LobbyData("party_build_seconds");if(build.length()>0 && build.length()<=3 && build.findFirstNotOf("0123456789")<0 && parseInt(build)>=MIN_BUILD_SECONDS && parseInt(build)<=600) buildSeconds=parseInt(build);
     }
     if(current!="" && !sessionActive && Host::Time()-lastHello>3) {Together::SendPluginMessage("H7|"+VERSION);lastHello=Host::Time();}
     ReceiveTransport();
@@ -487,8 +615,13 @@ void GroupUpdate() {
     }
     if (nextRound.Clicked()) HostAdvanceParty();
     if (showResultsButton.Clicked()) HostShowResults();
-    if(phase==BUILD && !ownPlaced && Editor::IsOpen() && !Editor::IsTesting()) {
-        for(uint i=0;i<3;i++) if(choices[i].Clicked() && selected<0) {if(!ChooseOffer(int(i))) Notice("The selected object could not be placed.");}
+    if(phase==BUILD && !ownPlaced && Editor::IsOpen() && !Editor::IsTesting() && !confirmEnd.visible) {
+        for(uint i=0;i<3;i++) {
+            if(choicePreviews[i].Clicked() && selected<0) {
+                if(ChooseOffer(int(i))) {picker.visible=false; lastUi=-100;}
+                else Notice("Could not place that object.");
+            }
+        }
         if (resetScale.Clicked() && !ResetOfferScale()) Notice("Could not reset the selected object.");
         if(commit.Clicked()) GroupSubmit();
     }
@@ -498,5 +631,6 @@ void GroupUpdate() {
         Enqueue("READY|"+session+"|"+roundNumber+"|"+mapHash);
     }
     if(sessionActive && phase!=STOPPED) GroupRound();
-    PumpTransport();if(Host::Time()-lastUi>0.2) {lastUi=Host::Time();Refresh();}
+    PumpTransport(); BroadcastDraft(Host::Time());
+    if(Host::Time()-lastUi>0.2) {lastUi=Host::Time();Refresh();}
 }

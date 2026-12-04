@@ -55,6 +55,7 @@ void ReceiveTransport() {
         PartyLink@ link=Link(from);if(link is null || from==Together::OwnId()) continue;
         array<string>@ p=message.split("|");
         if(p.length()==2 && p[0]=="H7") {link.version=p[1];link.seen=Host::Time();continue;}
+        if(p[0]=="V7") {ReceiveDraft(from,message,p);continue;}
         if(p.length()<3 || p[1]!=Together::OwnId()) continue;
         if(p[0]=="A7" && p.length()==3) {
             if(link.queue.length()>0 && parseInt(p[2])==link.tx) {link.queue.removeAt(0);link.tx++;link.sent=-100;link.outstanding=-1;}
