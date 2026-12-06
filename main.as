@@ -1,5 +1,5 @@
 // One party, repeated local races of the same cumulative PROTOTIP snapshot.
-const string VERSION = "0.6.0";
+const string VERSION = "0.6.1";
 const string GAME_FONT = "/Game/UI/Fonts/CocogoosePro.CocogoosePro";
 const double RESULTS_HOLD_SECONDS = 5;
 const int MIN_BUILD_SECONDS=5;
@@ -64,10 +64,12 @@ string session, ownerId, lobbyId, errorText, mapHash, notice;
 double noticeUntil=0, phaseSince=0, buildDeadline=0, lastHello=-100, lastUi=-100, leftSince=-1;
 bool sessionActive=false, ownPlaced=false, nextRoundQueued=false;
 bool racePauseUi=false, racePanelCursor=false;
-double hostEndAt=-1;
+double hostEndAt=-1, exitSeenAt=-1;
 int appliedLayout=-1;
 
-bool Hosting() { return Together::IsLobbyOwner(); }
+// During a party the original host stays the host. Steam can hand lobby ownership to a
+// guest when the host drops; that guest must not start issuing host commands.
+bool Hosting() { return sessionActive?ownerId==Together::OwnId():Together::IsLobbyOwner(); }
 bool CanEndParty()
 {
     return phase!=STOPPED && Together::LobbyState()=="in lobby" && Hosting() &&
@@ -191,6 +193,11 @@ void Begin(const string &in token)
     session=token;
     ownerId=Together::LobbyOwnerId();
     sessionActive=true;
+    // Late joiners cannot take part in a running party.
+    if (ownerId==Together::OwnId()) Together::SetLobbyJoinable(false);
+    lastFrameAt=Host::Time(); lastHeartbeat=-100;
+    for (uint i=0;i<links.length();i++) links[i].heard=Host::Time();
+    for (uint i=0;i<players.length();i++) players[i].missingSince=-1;
     NewRound(1);
 }
 void Refresh()
@@ -250,7 +257,8 @@ void Refresh()
     }
     if (phase==BUILD_LOADING) text=round+"   |   Loading build";
     if (phase==BUILD) text=ownPlaced?"Object locked":"Build";
-    if (phase==RACE_LOADING) text=round+"   |   "+(!raceLoaded?"Loading race":mine.ready?"Waiting for Ready":"Ready to race?");
+    if (phase==RACE_LOADING) text=round+"   |   "+(!raceLoaded?"Loading race":mine.ready?"Waiting for Ready":
+        "Ready to race?  (auto in "+int(Math::ceil(Max(0.0,READY_AUTO_SECONDS-(now-raceLoadedAt))))+" s)");
     if (phase==RACING) text=round+"   |   "+(!myResult?"Racing":mine.unverified?"Finish unverified":mine.finish<=0?"DNF":"Finished");
     if (phase==REPLAY_LOADING) text=round+"   |   Loading replay";
     if (phase==WATCHING) text=round+(resultHoldAt>=0?"   |   Results":"   |   Replay");
@@ -431,14 +439,19 @@ void Update(float dt)
         Refresh();
     }
     bool loading=phase==BUILD_LOADING || phase==RACE_LOADING;
-    if (sessionActive && !loading && UI::MainMenuShown() && !Race::OnTrack())
+    // Require the main menu for a moment so a one-frame flicker during a map change cannot end the party.
+    bool atMainMenu=sessionActive && !loading && UI::MainMenuShown() && !Race::OnTrack();
+    if (!atMainMenu) exitSeenAt=-1;
+    else if (exitSeenAt<0) exitSeenAt=Host::Time();
+    if (atMainMenu && Host::Time()-exitSeenAt>=1.0)
     {
+        exitSeenAt=-1;
         if (CanEndParty()) AnnouncePartyEnd();
         else ReturnToMenu(false);
         Log::Info("PARTY HF2 native Exit ended the party");
         return;
     }
-    if ((menu.Clicked() || footer.Clicked()) && !confirmEnd.visible && (phase!=RACING || Me().terminal)) window.visible=!window.visible;
+    if ((menu.Clicked() || footer.Clicked()) && !confirmEnd.visible && (phase!=RACING || Me() is null || Me().terminal)) window.visible=!window.visible;
     if (closeMenu.Clicked() && phase==MENU && window.visible && !confirmEnd.visible)
     {
         window.visible=false;

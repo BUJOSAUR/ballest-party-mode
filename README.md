@@ -24,7 +24,20 @@ Party Mode measures time from the first active frame of each local attempt. It r
 
 The plugin code and the original PROTOTIP map are available under the [MIT License](LICENSE). Ballest's models, textures and other game assets remain part of the game.
 
+## Stability changes in 0.6.1
+
+- One player with a broken connection, a stopped plugin or a different track no longer ends the party for everyone. The host removes that player and the others continue. Only losing the host ends the party.
+- Every client sends a small heartbeat. The host shares who is still in the party, so all clients wait for the same players. A guest that loses the host for 60 s gets a clear message.
+- A player who reaches the next round first no longer kicks a slower player. The slower client takes the message once it gets there.
+- Ready starts automatically after 60 s. The host removes a player who is still not ready after 180 s, and skips a placement that has not arrived 45 s after the build timer.
+- A local race that does not start counts as DNF instead of ending the party.
+- The lobby is locked while a party is running.
+- The per-frame script budget is 250 ms, so a heavy frame (finishing a long replay) cannot get the plugin stopped.
+
 ## Test status
+
+Version 0.6.1 compiles against the official Manager 0.38.0 API. It has not yet been played in the game.
+
 
 Version 0.6.0 was tested in two isolated game copies on one Windows PC with the official Manager 0.38.0. The copies loaded identical round maps with red and blue placements and kept those placements in the next round. The test also covered Reset scale, a confirmed placement appearing on the other client, an elevator retaining its original material, staggered Ready, and automatic progression after both players voted to skip the race. A subsequent round showed both finishers in a shared replay and moved both clients into the next build. Sandbox controls were used to reach the finish.
 
