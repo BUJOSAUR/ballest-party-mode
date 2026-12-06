@@ -1,5 +1,5 @@
 // One party, repeated local races of the same cumulative PROTOTIP snapshot.
-const string VERSION = "0.6.3";
+const string VERSION = "0.6.4";
 const string GAME_FONT = "/Game/UI/Fonts/CocogoosePro.CocogoosePro";
 const double RESULTS_HOLD_SECONDS = 5;
 const int MIN_BUILD_SECONDS=5;

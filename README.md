@@ -25,6 +25,17 @@ Party Mode measures time from the first active frame of each local attempt. It r
 
 The plugin code and the original PROTOTIP map are available under the [MIT License](LICENSE). Ballest's models, textures and other game assets remain part of the game.
 
+## Changes in 0.6.4
+
+Follow-up to the registry review of 0.6.3:
+
+- A guest no longer removes the host when Steam briefly leaves the host out of the member list. Only the host decides who left; guests follow the host's heartbeat roster, so every client agrees on who is still playing.
+- Guests no longer remove other guests on their own after a link problem. They keep the link and leave the decision to the host.
+- If the replay still is not ready after 120 s, the host uses the replay cut, so guests waiting for a recording reach the same results.
+- A player removed by the host is told why: lost connection, a different track or not ready in time.
+- If the host leaves before the final standings reach a guest, that guest shows the standings it kept itself. The host also waits up to 20 s for the standings to arrive before leaving.
+- Object scale is limited to 0.05–10 on each axis (no mirrored or huge objects).
+
 ## Changes in 0.6.3
 
 - **Exit to Menu** on the final standings closes the party and opens the game's pause menu; choose **Exit** there to reach the main menu. Before, the button left the course loaded with no way forward. (A plugin cannot leave a local race by itself.)
@@ -49,7 +60,7 @@ The plugin code and the original PROTOTIP map are available under the [MIT Licen
 
 ## Test status
 
-Version 0.6.3 compiles against the official Manager 0.38.0 API. Version 0.6.2 was tested in two sandboxed game copies on one PC with the official Manager 0.38.0: race time limit, build timer auto-lock, matching maps and player colors, auto Ready, Give Up with confirmation and no ghost, unanimous race skip, final standings on both copies, and a guest closing the game mid-race while the host continued to the next round. That test found the Exit to Menu issue fixed in 0.6.3.
+Version 0.6.4 was tested in two sandboxed game copies on one PC with the official Manager 0.38.0 (the same checks as 0.6.2 below, plus the pause menu after Exit to Menu). Version 0.6.2 was tested in two sandboxed game copies on one PC with the official Manager 0.38.0: race time limit, build timer auto-lock, matching maps and player colors, auto Ready, Give Up with confirmation and no ghost, unanimous race skip, final standings on both copies, and a guest closing the game mid-race while the host continued to the next round. That test found the Exit to Menu issue fixed in 0.6.3.
 
 
 Version 0.6.0 was tested in two isolated game copies on one Windows PC with the official Manager 0.38.0. The copies loaded identical round maps with red and blue placements and kept those placements in the next round. The test also covered Reset scale, a confirmed placement appearing on the other client, an elevator retaining its original material, staggered Ready, and automatic progression after both players voted to skip the race. A subsequent round showed both finishers in a shared replay and moved both clients into the next build. Sandbox controls were used to reach the finish.

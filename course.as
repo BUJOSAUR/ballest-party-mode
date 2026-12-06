@@ -325,11 +325,12 @@ bool ResetOfferScale() {
 
 bool ValidTransform(int index, const array<double> &in v) {
     if (index<0 || index>=int(catalogue.length()) || v.length()!=9) return false;
-    for (uint i=0; i<v.length(); i++) {
-        double limit=i<3?1000000.0:i<6?3600.0:100.0;
+    for (uint i=0; i<6; i++) {
+        double limit=i<3?1000000.0:3600.0;
         if (!(v[i]>=-limit && v[i]<=limit)) return false;
     }
-    if (Math::abs(v[6])<0.001 || Math::abs(v[7])<0.001 || Math::abs(v[8])<0.001) return false;
+    // Positive scale only: no mirrored or huge objects.
+    for (uint i=6; i<9; i++) if (!(v[i]>=0.05 && v[i]<=10)) return false;
     return !BlocksArea(catalogue[index].bounds,v,startX,startY,startZ,startHalf) &&
         !BlocksArea(catalogue[index].bounds,v,finishX,finishY,finishZ,finishHalf);
 }

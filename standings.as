@@ -164,12 +164,14 @@ void UpdatePodium() {
         PumpTransport();
     }
     if (exitToMenu.Clicked()) exitRequested=true;
-    if (exitRequested && (TransportIdle() || Host::Time()-phaseSince>=8)) LeavePodium();
+    // Give the final standings time to reach every guest before the host leaves.
+    if (exitRequested && (!Hosting() || TransportIdle() || Host::Time()-phaseSince>=20)) LeavePodium();
     else if (UI::MainMenuShown() && !Race::OnTrack()) ReturnToMenu(false);
 }
 
-// Plugins cannot leave a local race themselves (Together::Leave only ends an editor session).
-// Close the party, then open the game's pause menu, whose Exit returns to the main menu.
+// ReturnToMenu calls Together::Leave, which ends an editor session but leaves a race opened with
+// Tracks::OpenLocal loaded. So after closing the party, open the game's pause menu, whose Exit
+// returns to the main menu.
 void LeavePodium() {
     bool onCourse=Race::OnTrack();
     ReturnToMenu();

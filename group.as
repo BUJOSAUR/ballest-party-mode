@@ -42,13 +42,16 @@ void SyncParticipants() {
     if(sessionActive) {
         if (host!=ownerId) {
             if (leftSince<0) leftSince=Host::Time();
-            if (Host::Time()-leftSince>2) StopParty("The host disconnected.");
+            if (Host::Time()-leftSince>2 && !FinishWithoutHost()) StopParty("The host disconnected.");
             return;
         }
         leftSince=-1;
+        // Only the host decides who left; guests follow the host's heartbeat roster.
+        // A guest acting on its own member list could drop the host or disagree with the others.
+        if (!Hosting()) return;
         for (uint i=0;i<players.length();i++) {
             Participant@ p=players[i];
-            if (p.departed) continue;
+            if (p.departed || p.id==ownerId) continue;
             if (ids.find(p.id)>=0) { p.missingSince=-1; continue; }
             // Steam can briefly report a partial member list. Require a short absence.
             if (p.missingSince<0) p.missingSince=Host::Time();
@@ -95,7 +98,21 @@ void MarkDeparted(int at, const string &in message) {
 void PeerFault(const string &in id, const string &in reason) {
     if (phase==STOPPED) return;
     if (!sessionActive) { Log::Warn("PARTY lobby message ignored: "+reason); return; }
-    if (!Hosting() && id==ownerId) { Abort("Lost connection to the host ("+reason+")"); return; }
+    if (!Hosting() && id==ownerId) {
+        if (!FinishWithoutHost()) Abort("Lost connection to the host ("+reason+")");
+        return;
+    }
+    if (!Hosting()) {
+        // Guests never remove each other; the host's roster does. Keep the link and retry later.
+        PartyLink@ link=Link(id);
+        if (link !is null) {
+            if (link.outstanding>=0) link.outstanding=Host::Time();
+            // After a broken transfer, wait for the next one from the start.
+            if (reason!="A participant stopped responding.") { link.kind=""; link.blob=""; }
+        }
+        Log::Warn("PARTY guest link problem with "+id+": "+reason);
+        return;
+    }
     int at=Index(id);
     string name=at>=0?players[at].name:"A player";
     MarkDeparted(at,name+" lost connection. The remaining players continue.");
@@ -112,7 +129,10 @@ void ReceiveHeartbeat(const string &in from, const array<string>@ p) {
     if (Hosting() || from!=ownerId) return;
     // The host decides who is still in the party; follow it so every client waits for the same players.
     array<string>@ active=p[2].split(",");
-    if (active.find(Together::OwnId())<0) { Abort("The host lost the connection to you."); return; }
+    if (active.find(Together::OwnId())<0) {
+        Abort("The host removed you from the party (lost connection, different track or not ready in time).");
+        return;
+    }
     for (uint i=0;i<players.length();i++) {
         if (!players[i].departed && active.find(players[i].id)<0)
             MarkDeparted(int(i),players[i].name+" left the party.");
@@ -435,8 +455,24 @@ void TrackMismatch(int at) {
     if (Hosting()) MarkDeparted(at,players[at].name+" loaded a different track and was removed.");
 }
 
+// Last round, results seen, but the host left before its final standings arrived:
+// show the standings this game kept instead of ending with an error.
+bool FinishWithoutHost() {
+    // Results are on screen once the hold has started; the guest needs no more from the host.
+    if (Hosting() || phase!=WATCHING || roundNumber<roundLimit || Me() is null || resultHoldAt<0) return false;
+    if (nextRoundQueued) { AdvanceParty(); return true; }   // the host's standings already arrived
+    ScoreRound();
+    AdvanceParty();
+    finalHeading.text="Final standings (host left early)";
+    Log::Warn("PARTY final standings shown without the host");
+    return true;
+}
+
 void AdvanceParty() {
     RemoveReplayBalls();
+    // The host scores every round; guests keep the same tally as a fallback.
+    // The final round's scores come from the host with NEXT.
+    if (!Hosting() && roundNumber<roundLimit) ScoreRound();
     if (roundNumber>=roundLimit) {
         Replay::StopGhosts();
         ShowCourseOverview();
@@ -712,6 +748,11 @@ void CheckReplayTransfer(double now) {
     double expected=raceStartedAt+raceSeconds+12;
     if (now<expected+REPLAY_TRANSFER_TOTAL_LIMIT &&
         now<Max(expected,raceTransferProgress)+REPLAY_TRANSFER_IDLE_LIMIT) return;
+    PublishReplayCut();
+}
+
+void PublishReplayCut() {
+    if (replayCut || !Hosting()) return;
     string value=session+"|"+roundNumber;
     for (uint i=0;i<players.length();i++) {
         Participant@ p=players[i];
@@ -856,7 +897,10 @@ void GroupRound() {
             Enqueue("WATCH|"+session+"|"+roundNumber);
             StartPlayback();
         } else if (phase==REPLAY_LOADING && Hosting() && now-phaseSince>120) {
-            HostShowResults();
+            // Guests still waiting for a recording stay in RACING and ignore forced results;
+            // the replay cut moves everyone to the same results.
+            if (All(6)) HostShowResults();
+            else PublishReplayCut();
         } else if (phase==REPLAY_LOADING && !Hosting() && All(6) && now-phaseSince>180) Abort("The host did not start the replay or results.");
     }
     if (phase==WATCHING) {
