@@ -14,6 +14,7 @@ Requires the official Ballest Plugin Manager **0.38.0 or newer**. Everyone in th
 4. Review the track from the wide camera and select **Ready**. The race starts when everyone is ready and the camera returns to the ball. Falling or pressing restart returns you to the start or checkpoint while the same clock keeps running.
 5. Finish before time runs out. The replay shows the available ghosts of verified finishers and reveals each place and time. An unavailable or inconsistent finish recording is shown as unverified. Players who did not finish appear as DNF. If there are no ghosts to show, the round goes straight to results.
 6. Results stay on screen for five seconds before the next build. Earlier objects stay on the course. **Vote to Skip Race** and **Give Up** are in the top-right Party Mode panel. Give Up (click twice to confirm) ends your run at once as a DNF, with no ghost in the replay. Hold **Alt** to free the cursor while driving. During a replay, use **Vote to Skip Replay**.
+7. After the last round everyone sees the **final standings**: a podium for the top three, a wide view of the finished course, and a table for every player. The player with the most round wins is the winner. Equal wins are decided by the best average time over the rounds that player finished; DNF rounds do not count toward the average. Select **Exit to Menu** to leave.
 7. Guests can select **Leave Party** in the panel or pause menu and confirm. The host and remaining guests can keep playing. The host can end the session with **End Party**, and the guests can close the resulting notice.
 
 ## Plugin contents
@@ -23,6 +24,10 @@ The plugin contains AngelScript, the original PROTOTIP course, and map-item temp
 Party Mode measures time from the first active frame of each local attempt. It reads ball samples through the Manager and sends a replay only after the game confirms a finish. The results and the time limit use the same Party Mode clock.
 
 The plugin code and the original PROTOTIP map are available under the [MIT License](LICENSE). Ballest's models, textures and other game assets remain part of the game.
+
+## Changes in 0.6.2
+
+- **Final standings and podium** after the last round. The winner is the player with the most round wins. Each player also shows an average time over the rounds they finished, which decides ties. A tie on round wins goes to the better average, then to fewer DNFs. Players who left are listed last and are not placed on the podium.
 
 ## Changes in 0.6.1
 
@@ -39,7 +44,7 @@ The plugin code and the original PROTOTIP map are available under the [MIT Licen
 
 ## Test status
 
-Version 0.6.1 compiles against the official Manager 0.38.0 API. It has not yet been played in the game.
+Version 0.6.2 compiles against the official Manager 0.38.0 API. It has not yet been played in the game.
 
 
 Version 0.6.0 was tested in two isolated game copies on one Windows PC with the official Manager 0.38.0. The copies loaded identical round maps with red and blue placements and kept those placements in the next round. The test also covered Reset scale, a confirmed placement appearing on the other client, an elevator retaining its original material, staggered Ready, and automatic progression after both players voted to skip the race. A subsequent round showed both finishers in a shared replay and moved both clients into the next build. Sandbox controls were used to reach the finish.

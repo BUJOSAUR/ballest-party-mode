@@ -334,7 +334,7 @@ void StartLocalRace() {
 }
 
 void GroupControl(const string &in from,array<string>@ p) {
-    if(p.length()==0 || phase==STOPPED) return;
+    if(p.length()==0 || phase==STOPPED || phase==PARTY_DONE) return;
     if(p[0]=="START") {
         if(from!=Together::LobbyOwnerId() || Hosting() || sessionActive || !Compatible() || p.length()!=6 || p[3]!=Roster() || p[4].length()>3 || p[4].findFirstNotOf("0123456789")>=0 || parseInt(p[4])<1 || parseInt(p[4])>100 || p[2].length()>3 || p[2].findFirstNotOf("0123456789")>=0 || parseInt(p[2])<1 || parseInt(p[2])>MAX_RACE_SECONDS || p[5].length()>3 || p[5].findFirstNotOf("0123456789")>=0 || parseInt(p[5])<MIN_BUILD_SECONDS || parseInt(p[5])>600) {Abort("Invalid party start or roster.");return;}
         if (p[1].length()!=24 || p[1].findFirstNotOf("0123456789abcdefABCDEF")>=0) { Abort("Invalid party identity."); return; }
@@ -420,7 +420,8 @@ void GroupControl(const string &in from,array<string>@ p) {
     }
     if (p[0]=="DONE" && p.length()==3 && (phase==RACING || phase==REPLAY_LOADING || phase==WATCHING)) { sender.done=true; return; }
     if (p[0]=="SKIP" && p.length()==3 && (phase==REPLAY_LOADING || phase==WATCHING)) { sender.skip=true; return; }
-    if (p[0]=="NEXT" && p.length()==4 && fromHost && phase==WATCHING && parseInt(p[3])==roundNumber+1) {
+    if (p[0]=="NEXT" && p.length()>=4 && fromHost && phase==WATCHING && parseInt(p[3])==roundNumber+1) {
+        if (roundNumber>=roundLimit ? !DecodeStandings(p) : p.length()!=4) return;
         nextRoundQueued=true;
         return;
     }
@@ -437,15 +438,21 @@ void TrackMismatch(int at) {
 void AdvanceParty() {
     RemoveReplayBalls();
     if (roundNumber>=roundLimit) {
+        Replay::StopGhosts();
+        ShowCourseOverview();
         Phase(PARTY_DONE);
-        window.visible=true;
+        window.visible=false;
+        timerHud.visible=false;
+        PresentStandings();
         Log::Info("PARTY configured rounds complete="+roundLimit);
     } else NewRound(roundNumber+1);
 }
 
 void HostAdvanceParty() {
     if (!Hosting() || phase!=WATCHING || !Me().done || !All(4)) return;
-    Enqueue("NEXT|"+session+"|"+roundNumber+"|"+(roundNumber+1));
+    ScoreRound();
+    string finalScores=roundNumber>=roundLimit?EncodeStandings():"";
+    Enqueue("NEXT|"+session+"|"+roundNumber+"|"+(roundNumber+1)+finalScores);
     AdvanceParty();
 }
 

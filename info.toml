@@ -1,11 +1,11 @@
 [meta]
 name = "Ballest Party Mode"
-version = "0.6.1"
+version = "0.6.2"
 author = "Ballest Party Mode project"
 description = "Build a track with 2–4 players, race against the clock, and reveal results in a shared replay."
 min_host = "0.38.0"
 
 [script]
 timeout = 250
-files = ["course.as", "race-record.as", "transport.as", "group.as", "build-preview.as", "main.as"]
+files = ["course.as", "race-record.as", "transport.as", "group.as", "build-preview.as", "standings.as", "main.as"]
 assets = ["maps/party_base.balledit", "maps/object-catalogue.txt", "maps/object-bounds.txt"]

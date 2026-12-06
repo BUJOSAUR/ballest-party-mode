@@ -1,5 +1,5 @@
 // One party, repeated local races of the same cumulative PROTOTIP snapshot.
-const string VERSION = "0.6.1";
+const string VERSION = "0.6.2";
 const string GAME_FONT = "/Game/UI/Fonts/CocogoosePro.CocogoosePro";
 const double RESULTS_HOLD_SECONDS = 5;
 const int MIN_BUILD_SECONDS=5;
@@ -151,6 +151,7 @@ void Abort(const string &in reason, bool unexpected=true)
     timerHud.visible=false;
     picker.visible=false;
     confirmEnd.visible=false;
+    podium.visible=false;
     hostEndAt=-1;
     if (unexpected) Log::Error("PARTY stopped: " + reason);
     else Log::Info("PARTY closed: " + reason);
@@ -166,7 +167,7 @@ void ReturnToMenu(bool closeCourse=true)
     ownerId=""; errorText=""; result.text="";
     noticeUntil=0; nextRoundQueued=false; hostEndAt=-1;
     Phase(MENU); window.visible=false; timerHud.visible=false; confirmEnd.visible=false;
-    picker.visible=false; UI::SetCursorVisible(false);
+    picker.visible=false; podium.visible=false; UI::SetCursorVisible(false);
 }
 
 void AnnouncePartyEnd()
@@ -197,6 +198,7 @@ void Begin(const string &in token)
     session=token;
     ownerId=Together::LobbyOwnerId();
     sessionActive=true;
+    ResetStandings();
     // Late joiners cannot take part in a running party.
     if (ownerId==Together::OwnId()) Together::SetLobbyJoinable(false);
     lastFrameAt=Host::Time(); lastHeartbeat=-100;
@@ -268,7 +270,6 @@ void Refresh()
     if (phase==RACING) text=round+"   |   "+(!myResult?"Racing":mine.unverified?"Finish unverified":mine.finish<=0?"DNF":"Finished");
     if (phase==REPLAY_LOADING) text=round+"   |   Loading replay";
     if (phase==WATCHING) text=round+(resultHoldAt>=0?"   |   Results":"   |   Replay");
-    if (phase==PARTY_DONE) text="Party complete   |   "+roundLimit+" rounds";
     if (phase==STOPPED) text+="Party ended: "+errorText;
     if (hostEndAt>=0) text="Ending party...";
     if (status.text!=text) status.text=text;
@@ -313,7 +314,7 @@ void Refresh()
     if (Host::Time()<noticeUntil && phase!=STOPPED) help=notice;
     if (detail.text!=help) detail.text=help;
     detail.visible=help!="";
-    result.visible=result.text!="" && (phase==WATCHING || phase==PARTY_DONE);
+    result.visible=result.text!="" && phase==WATCHING;
     int wantedLayout=inMenu?0:1;
     if (appliedLayout!=wantedLayout && !inMenu)
     {
@@ -331,7 +332,7 @@ void Refresh()
     // The editor and the native pre-race menu supply their own cursors.
     UI::SetCursorVisible(racePanelCursor || confirmEnd.visible ||
         (window.visible && (inMenu || phase==STOPPED || phase==WATCHING ||
-        phase==REPLAY_LOADING || phase==PARTY_DONE || (phase==RACING && myResult))));
+        phase==REPLAY_LOADING || (phase==RACING && myResult))));
 }
 void StylePanel(UI::Window@ panel, float x, float y) {
     panel.SetFont(GAME_FONT,"Regular");
@@ -409,6 +410,7 @@ void Main()
     @cancelLeave=confirmEnd.AddButton("Cancel"); Highlight(cancelLeave);
     @confirmLeave=confirmEnd.AddButton("End Party");
     confirmEnd.visible=false;
+    CreatePodium();
     Refresh();
 }
 void JoinCode()
@@ -423,6 +425,7 @@ void JoinCode()
 }
 void Update(float dt)
 {
+    if (phase==PARTY_DONE) { UpdatePodium(); return; }
     if (hostEndAt>=0) {
         if (Host::Time()>=hostEndAt) ReturnToMenu();
         return;
