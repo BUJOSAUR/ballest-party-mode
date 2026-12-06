@@ -165,7 +165,9 @@ void CloseCourse(bool toMenu) {
     ClearPresentation();
     ResetRaceClock();
     Race::ContinuousRespawn(false);
-    if (toMenu && !UI::MainMenuShown()) Together::Leave();
+    // The final standings keep the course loaded while the menu footer is already visible,
+    // so leave whenever the player is still on a track or in the editor.
+    if (toMenu && (Race::OnTrack() || Editor::IsOpen() || !UI::MainMenuShown())) Together::Leave();
     buildFile=RemoveMap(buildFile);
     raceFile=RemoveMap(raceFile);
     additions.resize(0);

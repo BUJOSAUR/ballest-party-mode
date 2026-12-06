@@ -88,10 +88,10 @@ void CreatePodium() {
     podium.AddText("Winner: most rounds won   |   Ties: best average time",13);
     podium.NewRow();
     // Reserve room in the native window's rows for the overlaid podium blocks.
-    podium.AddText(" \n \n \n \n ",15);
+    podium.AddText(" \n \n \n \n \n \n ",15);
     array<int> heights={42,58,32};
     for (uint i=0;i<3;i++) {
-        float x=float(i)*128+4, top=145-float(heights[i]);
+        float x=float(i)*128+4, top=178-float(heights[i]);
         @podiumSteps[i]=podium.AddRect(x,top,120,float(heights[i]));
         @podiumNames[i]=podium.AddTextAt("",13,x,top-18);
         @podiumPlaces[i]=podium.AddTextAt("",17,x,top+8);
@@ -109,6 +109,14 @@ void CreatePodium() {
     }
     @exitToMenu=podium.AddButton("Exit to Menu"); Highlight(exitToMenu);
     podium.visible=false;
+}
+
+// Podium blocks are narrow; long Steam names are shortened there (the table shows them in full).
+string PodiumName(const string &in name) {
+    if (name.length()<=13) return name;
+    uint cut=12;
+    while (cut>0 && (name[cut]&0xC0)==0x80) cut--;   // never split a UTF-8 letter such as č
+    return name.substr(0,cut)+"..";
 }
 
 void PresentStandings() {
@@ -141,7 +149,7 @@ void PresentStandings() {
         podiumNames[i].visible=show;
         podiumPlaces[i].visible=show;
         if (!show) continue;
-        podiumNames[i].text=players[order[j]].name;
+        podiumNames[i].text=PodiumName(players[order[j]].name);
         podiumPlaces[i].text="#"+ranks[j];
     }
     exitRequested=false;
@@ -156,6 +164,18 @@ void UpdatePodium() {
         PumpTransport();
     }
     if (exitToMenu.Clicked()) exitRequested=true;
-    if (exitRequested && (TransportIdle() || Host::Time()-phaseSince>=8)) ReturnToMenu();
+    if (exitRequested && (TransportIdle() || Host::Time()-phaseSince>=8)) LeavePodium();
     else if (UI::MainMenuShown() && !Race::OnTrack()) ReturnToMenu(false);
+}
+
+// Plugins cannot leave a local race themselves (Together::Leave only ends an editor session).
+// Close the party, then open the game's pause menu, whose Exit returns to the main menu.
+void LeavePodium() {
+    bool onCourse=Race::OnTrack();
+    ReturnToMenu();
+    if (!onCourse || !Race::OnTrack()) return;
+    if (Race::IsPaused() || Race::SetPaused(true)) return;
+    window.visible=true;
+    Notice("Press Esc and choose Exit to return to the main menu.");
+    Log::Warn("PARTY could not open the pause menu after the final standings");
 }
