@@ -1,5 +1,5 @@
 // One party, repeated local races of the same cumulative PROTOTIP snapshot.
-const string VERSION = "0.5.11";
+const string VERSION = "0.6.0";
 const string GAME_FONT = "/Game/UI/Fonts/CocogoosePro.CocogoosePro";
 const double RESULTS_HOLD_SECONDS = 5;
 const int MIN_BUILD_SECONDS=5;
@@ -20,6 +20,7 @@ UI::Window@ window;
 UI::FooterButton@ menu;
 UI::FooterButton@ footer;
 UI::Text@ status;
+UI::Text@ lobbyRoster;
 UI::Text@ detail;
 UI::Text@ result;
 UI::Window@ timerHud;
@@ -28,6 +29,7 @@ UI::Window@ confirmEnd;
 UI::Window@ raceVotePanel;
 UI::Text@ remainingText;
 UI::Text@ raceVoteStatus;
+UI::Text@ raceCursorHint;
 UI::Text@ pickerTitle;
 UI::Text@ durationLabel;
 UI::TextInput@ durationInput;
@@ -43,8 +45,11 @@ UI::Button@ joinButton;
 UI::Button@ start;
 UI::Button@ leave;
 UI::Button@ closeEnded;
+UI::Button@ closeMenu;
 UI::Button@ cancelLeave;
 UI::Button@ confirmLeave;
+UI::Button@ raceLeave;
+UI::Text@ confirmQuestion;
 UI::Button@ commit;
 UI::Button@ resetScale;
 UI::Button@ showResultsButton;
@@ -58,6 +63,8 @@ int phase=MENU, roundNumber=0, selected=-1;
 string session, ownerId, lobbyId, errorText, mapHash, notice;
 double noticeUntil=0, phaseSince=0, buildDeadline=0, lastHello=-100, lastUi=-100, leftSince=-1;
 bool sessionActive=false, ownPlaced=false, nextRoundQueued=false;
+bool racePauseUi=false, racePanelCursor=false;
+double hostEndAt=-1;
 int appliedLayout=-1;
 
 bool Hosting() { return Together::IsLobbyOwner(); }
@@ -65,6 +72,10 @@ bool CanEndParty()
 {
     return phase!=STOPPED && Together::LobbyState()=="in lobby" && Hosting() &&
         (!sessionActive || ownerId==Together::OwnId());
+}
+bool CanLeaveParty()
+{
+    return phase!=STOPPED && Together::LobbyState()=="in lobby" && hostEndAt<0;
 }
 bool CanSetDuration() { return phase==MENU && (Together::LobbyState()!="in lobby" || Hosting()); }
 void SetDuration(int seconds)
@@ -115,10 +126,14 @@ void Phase(int value)
     if (phase==BUILD && value!=BUILD) ClearBuildPreviews();
     phase=value; phaseSince=Host::Time(); lastUi=-100;
     if (value==RACE_LOADING) result.text="";
-    if (value!=RACING) raceVotePanel.visible=false;
+    if (value!=RACING) {
+        raceVotePanel.visible=false;
+        racePauseUi=false;
+        racePanelCursor=false;
+    }
     Log::Info("PARTY phase=" + value + " round=" + roundNumber);
 }
-void Abort(const string &in reason)
+void Abort(const string &in reason, bool unexpected=true)
 {
     if (phase==STOPPED) return;
     errorText=reason; Phase(STOPPED);
@@ -130,8 +145,32 @@ void Abort(const string &in reason)
     timerHud.visible=false;
     picker.visible=false;
     confirmEnd.visible=false;
-    Log::Error("PARTY stopped: " + reason);
+    hostEndAt=-1;
+    if (unexpected) Log::Error("PARTY stopped: " + reason);
+    else Log::Info("PARTY closed: " + reason);
     window.visible=true;
+    Refresh();
+}
+void StopParty(const string &in reason) { Abort(reason,false); }
+
+void ReturnToMenu(bool closeCourse=true)
+{
+    CloseCourse(closeCourse); Together::LeaveLobby(); ResetTransport();
+    sessionActive=false; session=""; lobbyId="";
+    ownerId=""; errorText=""; result.text="";
+    noticeUntil=0; nextRoundQueued=false; hostEndAt=-1;
+    Phase(MENU); window.visible=false; timerHud.visible=false; confirmEnd.visible=false;
+    picker.visible=false; UI::SetCursorVisible(false);
+}
+
+void AnnouncePartyEnd()
+{
+    if (!sessionActive || !CanEndParty()) { ReturnToMenu(); return; }
+    hostEndAt=Host::Time()+1.5;
+    Together::SetLobbyData("party_ended",session);
+    confirmEnd.visible=false;
+    lastUi=-100;
+    Refresh();
 }
 void NewRound(int number)
 {
@@ -171,7 +210,14 @@ void Refresh()
     if (timerHud.visible!=(remaining!="")) timerHud.visible=remaining!="";
     if (remainingText.text!=remaining) remainingText.text=remaining;
     bool voteOpen=CanVoteSkipRace();
-    if (raceVotePanel.visible!=voteOpen) raceVotePanel.visible=voteOpen;
+    bool raceExitOpen=phase==RACING && !myResult && CanLeaveParty() && racePauseUi;
+    raceVotePanel.visible=(voteOpen || raceExitOpen) && !confirmEnd.visible;
+    raceVoteStatus.visible=voteOpen;
+    raceCursorHint.visible=voteOpen || raceExitOpen;
+    raceCursorHint.text=racePauseUi?"Esc resumes":"Hold Alt for cursor";
+    skipRace.visible=voteOpen && !mine.raceSkipVote;
+    raceLeave.visible=raceExitOpen;
+    raceLeave.label=CanEndParty()?"End Party":"Leave Party";
     if (voteOpen) {
         int eligible;
         int votes=RaceSkipVotes(eligible);
@@ -191,29 +237,34 @@ void Refresh()
     buildLabel.visible=phase==MENU;
     buildInput.visible=CanSetDuration(); buildApply.visible=CanSetDuration();
     for(uint i=0;i<3;i++) buildPresets[i].visible=CanSetDuration();
-    string text;
+    string text, rosterText;
     if (phase==MENU) {
         text="Ballest Party Mode";
         if (Together::LobbyState()=="in lobby") text+="   "+players.length()+"/4";
         if (Together::LobbyState()=="in lobby") for(uint i=0;i<players.length();i++) {
             PartyLink@ link=players[i].id==Together::OwnId()?null:Link(players[i].id);
             bool connected=players[i].id==Together::OwnId() || (link !is null && link.version==VERSION && Host::Time()-link.seen<=15);
-            text+="\n"+(i==0?"HOST  ":"PLAYER  ")+players[i].name+(players[i].id==Together::OwnId()?" (you)":"")+(connected?" - ready":" - connecting");
+            if (i>0) rosterText+="\n";
+            rosterText+=(i==0?"HOST  ":"PLAYER  ")+players[i].name+(players[i].id==Together::OwnId()?" (you)":"")+(connected?" - ready":" - connecting");
         }
     }
     if (phase==BUILD_LOADING) text=round+"   |   Loading build";
     if (phase==BUILD) text=ownPlaced?"Object locked":"Build";
     if (phase==RACE_LOADING) text=round+"   |   "+(!raceLoaded?"Loading race":mine.ready?"Waiting for Ready":"Ready to race?");
-    if (phase==RACING) text=round+"   |   "+(!myResult?"Racing":mine.finish<=0?"DNF":"Finished");
+    if (phase==RACING) text=round+"   |   "+(!myResult?"Racing":mine.unverified?"Finish unverified":mine.finish<=0?"DNF":"Finished");
     if (phase==REPLAY_LOADING) text=round+"   |   Loading replay";
     if (phase==WATCHING) text=round+(resultHoldAt>=0?"   |   Results":"   |   Replay");
     if (phase==PARTY_DONE) text="Party complete   |   "+roundLimit+" rounds";
     if (phase==STOPPED) text+="Party ended: "+errorText;
+    if (hostEndAt>=0) text="Ending party...";
     if (status.text!=text) status.text=text;
+    if (lobbyRoster.text!=rosterText) lobbyRoster.text=rosterText;
+    lobbyRoster.visible=rosterText!="";
     bool inMenu=phase==MENU;
+    closeMenu.visible=inMenu;
     bool showCreate=inMenu && Together::LobbyState()!="in lobby";
     bool showInvite=inMenu && Hosting(), showCopy=inMenu && Together::LobbyState()=="in lobby";
-    bool showStart=inMenu && Hosting(), showLeave=CanEndParty() && !showRaceHud;
+    bool showStart=inMenu && Hosting(), showLeave=CanLeaveParty() && !showRaceHud;
     if (create.visible!=showCreate) create.visible=showCreate;
     if (invite.visible!=showInvite) invite.visible=showInvite;
     if (copyCode.visible!=showCopy) copyCode.visible=showCopy;
@@ -221,6 +272,7 @@ void Refresh()
     if (joinButton.visible!=showCreate) joinButton.visible=showCreate;
     if (start.visible!=showStart) start.visible=showStart;
     if (leave.visible!=showLeave) leave.visible=showLeave;
+    leave.label=CanEndParty()?"End Party":"Leave Party";
     closeEnded.visible=phase==STOPPED;
     bool showChoice=phase==BUILD && selected<0 && !ownPlaced && !confirmEnd.visible;
     picker.visible=showChoice;
@@ -251,18 +303,21 @@ void Refresh()
     int wantedLayout=inMenu?0:1;
     if (appliedLayout!=wantedLayout && !inMenu)
     {
+        window.movable=false;
         window.SetAnchor(1,0.04f); window.SetPivot(1,0); window.SetOffset(-24,0);
         status.SetWidth(290); detail.SetWidth(290); result.SetWidth(290);
     }
     else if (appliedLayout!=wantedLayout)
     {
         window.SetAnchor(0.5f,0.08f); window.SetPivot(0.5f,0); window.SetOffset(0,0);
-        status.SetWidth(420); detail.SetWidth(420); result.SetWidth(420);
+        window.movable=true;
+        status.SetWidth(0); detail.SetWidth(420); result.SetWidth(420);
     }
     appliedLayout=wantedLayout;
     // The editor and the native pre-race menu supply their own cursors.
-    UI::SetCursorVisible((window.visible || confirmEnd.visible) && (inMenu || phase==STOPPED || phase==WATCHING ||
-        phase==REPLAY_LOADING || phase==PARTY_DONE || (phase==RACING && myResult)));
+    UI::SetCursorVisible(racePanelCursor || confirmEnd.visible ||
+        (window.visible && (inMenu || phase==STOPPED || phase==WATCHING ||
+        phase==REPLAY_LOADING || phase==PARTY_DONE || (phase==RACING && myResult))));
 }
 void StylePanel(UI::Window@ panel, float x, float y) {
     panel.SetFont(GAME_FONT,"Regular");
@@ -279,7 +334,11 @@ void Main()
 {
     CreateBuildPreviewLabels();
     @window=UI::CreateWindow(); StylePanel(window,0.5f,0.08f);
-    @status=window.AddText("Ballest Party Mode",19); status.SetColor(0.76f,1.0f,0.12f,1); window.NewRow();
+    @status=window.AddText("Ballest Party Mode",19); status.SetColor(0.76f,1.0f,0.12f,1);
+    window.AddSpace(0);
+    @closeMenu=window.AddButton("X"); closeMenu.SetSize(26,24); closeMenu.SetCornerRadius(5);
+    closeMenu.SetTooltip("Close Party Mode"); window.NewRow();
+    @lobbyRoster=window.AddText("",14); lobbyRoster.SetWidth(420); lobbyRoster.SetWrap(true); window.NewRow();
     @detail=window.AddText("",13); window.NewRow();
     status.SetWrap(true); detail.SetWrap(true);
     @create=window.AddButton("Host Party"); @invite=window.AddButton("Invite Friend"); @copyCode=window.AddButton("Copy Invite Code"); window.NewRow();
@@ -305,10 +364,12 @@ void Main()
     @timerHud=UI::CreateWindow(); StylePanel(timerHud,0.5f,0.095f);
     timerHud.SetBackground(0.019f,0.023f,0.029f,0.82f); timerHud.SetPadding(10,5); timerHud.SetBlocksClicks(false);
     @remainingText=timerHud.AddText("",16); timerHud.visible=false;
-    @raceVotePanel=UI::CreateWindow(); StylePanel(raceVotePanel,1,0.12f);
+    @raceVotePanel=UI::CreateWindow(); StylePanel(raceVotePanel,1,0.04f);
     raceVotePanel.SetOffset(-24,0); raceVotePanel.zOrder=145;
     @raceVoteStatus=raceVotePanel.AddText("Skip race",16); raceVotePanel.NewRow();
     @skipRace=raceVotePanel.AddButton("Vote to Skip Race"); Highlight(skipRace);
+    @raceLeave=raceVotePanel.AddButton("Leave Party"); raceLeave.visible=false;
+    raceVotePanel.NewRow(); @raceCursorHint=raceVotePanel.AddText("Hold Alt for cursor",12);
     raceVotePanel.visible=false;
     @picker=UI::CreateWindow(); StylePanel(picker,0.5f,0.5f); picker.SetPadding(18,14); picker.SetRowGap(10); picker.zOrder=145;
     const float previewWidth=196, labelWidth=206, gap=12;
@@ -329,7 +390,7 @@ void Main()
     }
     picker.visible=false;
     @confirmEnd=UI::CreateWindow(); StylePanel(confirmEnd,0.5f,0.5f); confirmEnd.zOrder=180;
-    confirmEnd.AddText("End this party?",21); confirmEnd.NewRow();
+    @confirmQuestion=confirmEnd.AddText("End this party?",21); confirmEnd.NewRow();
     @cancelLeave=confirmEnd.AddButton("Cancel"); Highlight(cancelLeave);
     @confirmLeave=confirmEnd.AddButton("End Party");
     confirmEnd.visible=false;
@@ -347,18 +408,42 @@ void JoinCode()
 }
 void Update(float dt)
 {
+    if (hostEndAt>=0) {
+        if (Host::Time()>=hostEndAt) ReturnToMenu();
+        return;
+    }
+    if (phase==RACING && Me() !is null && !Me().terminal) {
+        bool cursor=Input::Down(Input::Alt);
+        // Ballest's race menu can open without pausing the game world. Read
+        // its cursor only when this panel has released its own request.
+        bool paused=Race::IsPaused() || ((cursor || racePanelCursor || confirmEnd.visible)
+            ?racePauseUi:UI::CursorShown());
+        if (paused!=racePauseUi || cursor!=racePanelCursor) {
+            racePauseUi=paused;
+            racePanelCursor=cursor;
+            // Hide the native Restart/Improve controls until the pause closes.
+            Hud::HideGame(paused);
+            Refresh();
+        }
+    } else if (racePanelCursor || racePauseUi) {
+        racePanelCursor=false;
+        racePauseUi=false;
+        Refresh();
+    }
     bool loading=phase==BUILD_LOADING || phase==RACE_LOADING;
     if (sessionActive && !loading && UI::MainMenuShown() && !Race::OnTrack())
     {
-        CloseCourse(false); Together::LeaveLobby(); ResetTransport();
-        sessionActive=false; session=""; lobbyId="";
-        ownerId=""; errorText=""; result.text="";
-        noticeUntil=0; Phase(MENU); window.visible=false; timerHud.visible=false; confirmEnd.visible=false;
-        picker.visible=false; UI::SetCursorVisible(false);
+        if (CanEndParty()) AnnouncePartyEnd();
+        else ReturnToMenu(false);
         Log::Info("PARTY HF2 native Exit ended the party");
         return;
     }
     if ((menu.Clicked() || footer.Clicked()) && !confirmEnd.visible && (phase!=RACING || Me().terminal)) window.visible=!window.visible;
+    if (closeMenu.Clicked() && phase==MENU && window.visible && !confirmEnd.visible)
+    {
+        window.visible=false;
+        Refresh();
+    }
     if (CanSetDuration())
     {
         for (uint i=0;i<3;i++) if (durationPresets[i].Clicked()) SetDuration(int(i+1)*30);
@@ -379,27 +464,30 @@ void Update(float dt)
         Enqueue("RACE_SKIP_VOTE|"+session+"|"+roundNumber);
         lastUi=-100;
     }
-    if (confirmEnd.visible && !CanEndParty())
+    if (confirmEnd.visible && !CanLeaveParty())
     {
         confirmEnd.visible=false; window.visible=true; lastUi=-100;
     }
-    if (leave.Clicked() && CanEndParty() && !confirmEnd.visible)
+    if ((leave.Clicked() || raceLeave.Clicked()) && CanLeaveParty() && !confirmEnd.visible)
     {
+        bool host=CanEndParty();
+        confirmQuestion.text=host?"End this party?":"Leave this party?";
+        confirmLeave.label=host?"End Party":"Leave Party";
         confirmEnd.visible=true; window.visible=false; picker.visible=false; lastUi=-100;
     }
     if (confirmEnd.visible && cancelLeave.Clicked())
     {
         confirmEnd.visible=false; window.visible=true; lastUi=-100;
     }
-    bool endParty=confirmEnd.visible && confirmLeave.Clicked() && CanEndParty();
-    if (endParty || (phase==STOPPED && closeEnded.Clicked()))
+    if (confirmEnd.visible && confirmLeave.Clicked() && CanLeaveParty())
     {
-        CloseCourse(true); Together::LeaveLobby(); ResetTransport();
-        sessionActive=false; session=""; lobbyId="";
-        ownerId=""; errorText=""; result.text="";
-        noticeUntil=0; nextRoundQueued=false; Phase(MENU); window.visible=false; timerHud.visible=false; confirmEnd.visible=false;
-        picker.visible=false; UI::SetCursorVisible(false);
-        Log::Info(endParty?"PARTY HF3 End Party requested main menu":"PARTY closed ended session");
+        if (CanEndParty()) AnnouncePartyEnd();
+        else ReturnToMenu();
+        return;
+    }
+    if (phase==STOPPED && closeEnded.Clicked())
+    {
+        ReturnToMenu();
         return;
     }
     GroupUpdate();

@@ -7,11 +7,22 @@ class PartyLink {
     array<string> queue;
 }
 array<PartyLink@> links;
+int transferEpoch=0;
+array<int> observedReplayChunks(16);
 PartyLink@ Link(const string &in id) {
     for(uint i=0;i<links.length();i++) if(links[i].id==id) return links[i];
     return null;
 }
-void ResetTransport() { links.resize(0); }
+void ResetTransport() { links.resize(0); transferEpoch=0; }
+void AdvanceTransferEpoch() {
+    transferEpoch++;
+    for (uint i=0;i<links.length();i++) {
+        PartyLink@ link=links[i];
+        link.queue.resize(0); link.tx=1; link.rx=1; link.pendingAck=0;
+        link.kind=""; link.blob=""; link.length=0; link.hash="";
+        link.sent=-100; link.outstanding=-1;
+    }
+}
 bool TransportIdle() {
     for(uint i=0;i<links.length();i++) if(links[i].queue.length()>0) return false;
     return true;
@@ -22,14 +33,15 @@ void Enqueue(const string &in message) {
         links[i].queue.insertLast(message);
     }
 }
-void SendBlob(const string &in kind,const string &in text) {
+bool SendBlob(const string &in kind,const string &in text) {
     string packed=Data::Pack(text);
-    if(packed=="" || packed.length()>1500000) {Abort("Party recording is too large.");return;}
+    if(packed=="" || packed.length()>1500000) return false;
     Enqueue("B|"+session+"|"+roundNumber+"|"+kind+"|"+packed.length()+"|"+Data::Digest(text));
     // 640-byte chunks remain under the host's 768-byte payload ceiling after
     // addressing and sequencing, with fewer acknowledged round trips.
     for(uint offset=0;offset<packed.length();offset+=640) Enqueue("C|"+offset+"|"+packed.substr(offset,640));
     Enqueue("E");
+    return phase!=STOPPED;
 }
 void Logical(PartyLink@ link,const string &in message) {
     array<string>@ p=message.split("|");
@@ -39,7 +51,9 @@ void Logical(PartyLink@ link,const string &in message) {
     }
     if(p[0]=="C") {
         if(p.length()!=3 || link.kind=="" || parseInt(p[1])!=int(link.blob.length()) || link.blob.length()+p[2].length()>uint(link.length)) {Abort("Party data arrived out of order.");return;}
-        link.blob+=p[2];return;
+        link.blob+=p[2];
+        if (phase==RACING && link.kind=="R") raceTransferProgress=Host::Time();
+        return;
     }
     if(p[0]=="E") {
         if(p.length()!=1 || link.kind=="" || link.blob.length()!=uint(link.length)) {Abort("Incomplete party data.");return;}
@@ -56,17 +70,27 @@ void ReceiveTransport() {
         array<string>@ p=message.split("|");
         if(p.length()==2 && p[0]=="H7") {link.version=p[1];link.seen=Host::Time();continue;}
         if(p[0]=="V7") {ReceiveDraft(from,message,p);continue;}
-        if(p.length()<3 || p[1]!=Together::OwnId()) continue;
-        if(p[0]=="A7" && p.length()==3) {
-            if(link.queue.length()>0 && parseInt(p[2])==link.tx) {link.queue.removeAt(0);link.tx++;link.sent=-100;link.outstanding=-1;}
+        if(p.length()<4 || p[2]!=""+transferEpoch) continue;
+        if (Hosting() && (phase==RACING || phase==REPLAY_LOADING) &&
+            p.length()==7 && p[0]=="D8" && p[4]=="C" && Index(p[1])>=0) {
+            int stream=Index(from)*4+Index(p[1]);
+            int sequence=int(parseInt(p[3]));
+            if (stream>=0 && stream<16 && sequence>observedReplayChunks[stream]) {
+                observedReplayChunks[stream]=sequence;
+                raceTransferProgress=Host::Time();
+            }
+        }
+        if(p[1]!=Together::OwnId()) continue;
+        if(p[0]=="A8" && p.length()==4) {
+            if(link.queue.length()>0 && parseInt(p[3])==link.tx) {link.queue.removeAt(0);link.tx++;link.sent=-100;link.outstanding=-1;}
             continue;
         }
-        if(p[0]!="D7" || p.length()<4 || phase==STOPPED) continue;
-        int sequence=parseInt(p[2]);if(sequence<1 || sequence>link.rx) continue;
+        if(p[0]!="D8" || p.length()<5 || phase==STOPPED) continue;
+        int sequence=parseInt(p[3]);if(sequence<1 || sequence>link.rx) continue;
         if (sequence>link.pendingAck) link.pendingAck=sequence;
         if(sequence!=link.rx) continue;
-        link.rx++;uint offset=message.findFirst("|",message.findFirst("|",3)+1);
-        Logical(link,message.substr(offset+1));
+        link.rx++;
+        Logical(link,message.substr(p[0].length()+p[1].length()+p[2].length()+p[3].length()+4));
     }
 }
 void PumpTransport() {
@@ -76,15 +100,15 @@ void PumpTransport() {
     for (uint i=0; i<links.length(); i++) {
         PartyLink@ link=links[i];
         if (link.pendingAck==0) continue;
-        if (!Together::SendPluginMessage("A7|"+link.id+"|"+link.pendingAck)) return;
+        if (!Together::SendPluginMessage("A8|"+link.id+"|"+transferEpoch+"|"+link.pendingAck)) return;
         link.pendingAck=0;
     }
     for(uint i=0;i<links.length();i++) {
         PartyLink@ link=links[i];if(link.queue.length()==0) continue;
-        if(link.outstanding>=0 && now-link.outstanding>90) {Abort("A participant stopped responding.");return;}
+        if(phase!=RACING && link.outstanding>=0 && now-link.outstanding>90) {Abort("A participant stopped responding.");return;}
         // A newly acknowledged chunk can go immediately. Space out retries
         // so an in-flight packet cannot monopolize lobby message capacity.
         if(now-link.sent<0.45) continue;
-        if(Together::SendPluginMessage("D7|"+link.id+"|"+link.tx+"|"+link.queue[0])) {link.sent=now;if(link.outstanding<0) link.outstanding=now;}
+        if(Together::SendPluginMessage("D8|"+link.id+"|"+transferEpoch+"|"+link.tx+"|"+link.queue[0])) {link.sent=now;if(link.outstanding<0) link.outstanding=now;}
     }
 }

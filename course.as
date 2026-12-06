@@ -3,16 +3,37 @@ class Offer {
     string name, icon, classPath, beforeTransform, afterTransform;
     double radius;
     array<double> bounds;
+    array<string> colorableMaterials;
+}
+
+const array<string> playerSmoothColors={"Red","Blue","Lime","Yellow"};
+
+bool IsColorableSurface(const string &in material) {
+    int dot=material.findLast(".");
+    if (dot<0) return false;
+    string name=material.substr(dot+1);
+    return name=="M_BaseSurface_Metal" || name=="M_BaseSurface_Metal_UVTest" ||
+        name=="MI_ArenaYellow" || name=="MI_Env_Smooth_Yellow_OLD" || name=="MI_Env_Smooth_Dark_OLD" ||
+        name=="MI_Env_Glossy_White" || name=="MI_Env_Glossy_Red" || name=="MI_Env_Glossy_SkyBlue" ||
+        name=="MI_Env_SkyBlue_Tiles" || name=="MI_Env_White_Concrete" || name=="MI_Env_SkyBlue_Concrete";
+}
+
+string PlayerMaterial(int slot) {
+    if (slot<0 || slot>=int(playerSmoothColors.length())) return "";
+    string name="MI_Env_"+playerSmoothColors[slot]+"_Smooth";
+    return "/Game/Art/Materials/Environment/Materials/Instances_2/"+name+"."+name;
 }
 
 array<Offer@> catalogue;
 array<int> offers;
 array<string> additions;
+array<double> buildSurfaceProbes;
 string baseBeforeItems, baseAfterItems, buildFile, raceFile;
 string expectedRaceKey;
 double startX, startY, startZ, finishX, finishY, finishZ;
 // PROTOTIP's goal faces along X. Keep just the opening and its immediate sides clear.
 const array<double> finishHalf={115,400,400};
+const array<double> startHalf={220,180,180};
 int pieceId=-1, openingMap=-1;
 array<double> safeTransform;
 int basePieceCount=0;
@@ -43,6 +64,7 @@ bool LoadCourse() {
     baseBeforeItems=base.substr(0,close);
     baseAfterItems=base.substr(close);
     int starts=0, finishes=0;
+    buildSurfaceProbes.resize(0);
     for (int i=0; i<basePieceCount; i++) {
         string path="items."+i;
         string cls=Json::String(base,path+".actorToSpawn");
@@ -57,10 +79,14 @@ bool LoadCourse() {
             finishX=Json::Number(base,path+".x");
             finishY=Json::Number(base,path+".y");
             finishZ=Json::Number(base,path+".z");
+        } else if (cls.findFirst("/BP_Track_Long1.")>=0) {
+            buildSurfaceProbes.insertLast(Json::Number(base,path+".x"));
+            buildSurfaceProbes.insertLast(Json::Number(base,path+".y"));
+            buildSurfaceProbes.insertLast(Json::Number(base,path+".z"));
         }
     }
     additions.resize(0);
-    return starts==1 && finishes==1;
+    return starts==1 && finishes==1 && buildSurfaceProbes.length()>=3;
 }
 
 bool LoadCatalogue() {
@@ -93,6 +119,16 @@ bool LoadCatalogue() {
         if (close<0) return false;
         offer.beforeTransform=item.substr(0,open);
         offer.afterTransform=item.substr(close+1);
+        // Only the native editor's tagged mesh and ordinary decorative surfaces.
+        // Animated mechanisms and their component materials stay as exported.
+        if (offer.name!="Laser" && offer.name!="Elevator" &&
+            Json::Count(item,"meshComponents")==1 && Json::String(item,"meshComponents.0.meshComponentTag")=="SKGMapEditor") {
+            string materials="meshComponents.0.materialAssetPaths";
+            for (int j=0;j<Json::Count(item,materials);j++) {
+                string path=Json::String(item,materials+"."+j);
+                if (IsColorableSurface(path) && offer.colorableMaterials.find(path)<0) offer.colorableMaterials.insertLast(path);
+            }
+        }
         entries.insertLast(offer);
     }
     if (entries.length()<3) return false;
@@ -152,6 +188,18 @@ bool OpenBuild() {
     return false;
 }
 
+bool BuildMapLoaded() {
+    if (Host::MapNumber()==openingMap || !Editor::IsOpen() || Editor::IsTesting()) return false;
+    // The Manager only lists editable pieces. PROTOTIP's fixed pieces, including
+    // previous rounds, are loaded with the base map and are absent from Pieces().
+    for (uint i=0;i<buildSurfaceProbes.length();i+=3) {
+        double x=buildSurfaceProbes[i], y=buildSurfaceProbes[i+1], z=buildSurfaceProbes[i+2];
+        double fraction=1;
+        if (!Camera::Sweep(x,y,z+240,x,y,z-120,5,fraction) || fraction>=1) return false;
+    }
+    return true;
+}
+
 bool OpenRoundRace() {
     string snapshot=MapSnapshot();
     mapHash=Data::Digest(snapshot);
@@ -207,16 +255,28 @@ string OfferLabel(string name) {
     return name;
 }
 
-int SpawnOffer(int index, const array<double> &in transform) {
+void ApplyPlayerMaterial(int piece, int index, int slot) {
+    string color=PlayerMaterial(slot);
+    if (color=="") return;
+    const array<string>@ materials=catalogue[index].colorableMaterials;
+    for (uint j=0;j<materials.length();j++) {
+        if (Editor::CanRecolorMaterial(materials[j],color) &&
+            !Editor::RecolorPiece(piece,materials[j],color)) Log::Warn("PARTY could not color "+catalogue[index].name);
+    }
+}
+
+int SpawnOffer(int index, const array<double> &in transform, int slot) {
     array<string> classes={catalogue[index].classPath};
     array<int>@ made=Editor::SpawnPieces(classes,transform,false);
-    return made.length()==1 ? made[0] : -1;
+    if (made.length()!=1) return -1;
+    ApplyPlayerMaterial(made[0],index,slot);
+    return made[0];
 }
 
 bool ChooseOffer(int choice) {
     if (choice<0 || choice>=int(offers.length()) || selected>=0) return false;
     array<double> transform=InitialOfferTransform(offers[choice]);
-    pieceId=SpawnOffer(offers[choice],transform);
+    pieceId=SpawnOffer(offers[choice],transform,Index(Together::OwnId()));
     if (pieceId<0) return false;
     selected=choice;
     safeTransform=transform;
@@ -256,6 +316,7 @@ bool ResetOfferScale() {
     array<int>@ made=Editor::ReplacePieces(old,classes,v,false);
     if (made.length()!=1) return false;
     pieceId=made[0];
+    ApplyPlayerMaterial(pieceId,offers[selected],Index(Together::OwnId()));
     if (ValidTransform(offers[selected],v)) safeTransform=v;
     return true;
 }
@@ -267,10 +328,12 @@ bool ValidTransform(int index, const array<double> &in v) {
         if (!(v[i]>=-limit && v[i]<=limit)) return false;
     }
     if (Math::abs(v[6])<0.001 || Math::abs(v[7])<0.001 || Math::abs(v[8])<0.001) return false;
-    return !BlocksFinish(catalogue[index].bounds,v);
+    return !BlocksArea(catalogue[index].bounds,v,startX,startY,startZ,startHalf) &&
+        !BlocksArea(catalogue[index].bounds,v,finishX,finishY,finishZ,finishHalf);
 }
 
-bool BlocksFinish(const array<double> &in bounds,const array<double> &in v) {
+bool BlocksArea(const array<double> &in bounds,const array<double> &in v,double x0,double y0,double z0,
+    const array<double> &in areaHalf) {
     const double degrees=0.017453292519943295;
     double sp=Math::sin(v[3]*degrees), cp=Math::cos(v[3]*degrees);
     double sy=Math::sin(v[4]*degrees), cy=Math::cos(v[4]*degrees);
@@ -278,26 +341,26 @@ bool BlocksFinish(const array<double> &in bounds,const array<double> &in v) {
     // Columns are the object's local axes in world space, including its pitch and roll.
     array<double> axes={cp*cy,cp*sy,sp, sr*sp*cy-cr*sy,sr*sp*sy+cr*cy,-sr*cp,
                         -cr*sp*cy-sr*sy,-cr*sp*sy+sr*cy,cr*cp};
-    array<double> delta={v[0]-finishX,v[1]-finishY,v[2]-finishZ};
+    array<double> delta={v[0]-x0,v[1]-y0,v[2]-z0};
     array<double> half(3);
     for (uint i=0;i<3;i++) {
         half[i]=bounds[3+i]*Math::abs(v[6+i]);
         for (uint j=0;j<3;j++) delta[j]+=axes[3*i+j]*bounds[i]*v[6+i];
     }
-    // Separating-axis test between the rotated object bounds and the goal box.
+    // Separating-axis test between the rotated object bounds and the protected box.
     for (uint i=0;i<3;i++) {
         double objectSpan=0, finishSpan=0, projected=0;
         for (uint j=0;j<3;j++) {
             objectSpan+=half[j]*Math::abs(axes[3*j+i]);
-            finishSpan+=finishHalf[j]*Math::abs(axes[3*i+j]);
+            finishSpan+=areaHalf[j]*Math::abs(axes[3*i+j]);
             projected+=delta[j]*axes[3*i+j];
         }
-        if (Math::abs(delta[i])>=finishHalf[i]+objectSpan || Math::abs(projected)>=half[i]+finishSpan) return false;
+        if (Math::abs(delta[i])>=areaHalf[i]+objectSpan || Math::abs(projected)>=half[i]+finishSpan) return false;
         uint j=(i+1)%3,k=(i+2)%3;
         for (uint a=0;a<3;a++) {
             double x=axes[3*a+j],y=axes[3*a+k];
             if (Math::abs(x)+Math::abs(y)<0.000001) continue;
-            double span=finishHalf[j]*Math::abs(y)+finishHalf[k]*Math::abs(x);
+            double span=areaHalf[j]*Math::abs(y)+areaHalf[k]*Math::abs(x);
             for (uint b=0;b<3;b++) if (a!=b)
                 span+=half[b]*Math::abs(axes[3*b+k]*x-axes[3*b+j]*y);
             if (Math::abs(delta[k]*x-delta[j]*y)>=span) return false;
@@ -331,7 +394,7 @@ string XYZ(double x,double y,double z) {
     return "{\"x\":"+formatFloat(x,"",0,10)+",\"y\":"+formatFloat(y,"",0,10)+",\"z\":"+formatFloat(z,"",0,10);
 }
 
-string MapItem(const string &in packet) {
+string MapItem(const string &in packet, int slot) {
     int index;
     array<double> v;
     if (!DecodePlacement(packet,index,v)) return "";
@@ -340,10 +403,22 @@ string MapItem(const string &in packet) {
     double p=v[3]*halfDegrees, y=v[4]*halfDegrees, r=v[5]*halfDegrees;
     double sp=Math::sin(p), cp=Math::cos(p), sy=Math::sin(y), cy=Math::cos(y);
     double sr=Math::sin(r), cr=Math::cos(r);
+    string itemTail=catalogue[index].afterTransform;
+    string color=PlayerMaterial(slot);
+    if (color!="") {
+        const array<string>@ materials=catalogue[index].colorableMaterials;
+        for (uint j=0;j<materials.length();j++) {
+            if (Editor::CanRecolorMaterial(materials[j],color)) {
+                string original=Json::Quote(materials[j]);
+                itemTail=join(itemTail.split(original),Json::Quote(color));
+                itemTail=join(itemTail.split("'"+materials[j]+"'"),"'"+color+"'");
+            }
+        }
+    }
     return catalogue[index].beforeTransform+"{\"rotation\":"+
         XYZ(cr*sp*sy-sr*cp*cy,-cr*sp*cy-sr*cp*sy,cr*cp*sy-sr*sp*cy)+
         ",\"w\":"+formatFloat(cr*cp*cy+sr*sp*sy,"",0,10)+"},\"translation\":"+
-        XYZ(v[0],v[1],v[2])+"},\"scale3D\":"+XYZ(v[6],v[7],v[8])+"}}"+catalogue[index].afterTransform;
+        XYZ(v[0],v[1],v[2])+"},\"scale3D\":"+XYZ(v[6],v[7],v[8])+"}}"+itemTail;
 }
 
 void ShowCourseOverview() {

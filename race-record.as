@@ -17,6 +17,16 @@ double PartyRaceElapsed() {
     return runClockStart<0?0.0:Max(0.0,Host::Time()-runClockStart);
 }
 
+bool ValidFinishRecording(double finish, const string &in recording) {
+    if (!(finish>0 && finish<=raceSeconds+0.001) || recording=="") return false;
+    int samples=Json::Count(recording,"elapsedTime");
+    if (samples<2 || samples>5000 || Json::Count(recording,"locations")!=samples ||
+        Json::Count(recording,"rotation")!=samples) return false;
+    double last=Json::Number(recording,"elapsedTime."+(samples-1),-1);
+    double declared=Json::Number(recording,"bestTime",-1);
+    return last>0 && declared>0 && Math::abs(last-finish)<=0.25 && Math::abs(declared-finish)<=0.25;
+}
+
 string VectorJson(double x,double y,double z) {
     return "{\"x\":"+formatFloat(x,"",0,1)+",\"y\":"+formatFloat(y,"",0,1)+",\"z\":"+formatFloat(z,"",0,1)+"}";
 }
@@ -34,7 +44,8 @@ bool ReadBallField(const string &in line, double &out x, double &out y, double &
 }
 
 void CaptureRaceSample(double time, bool finished=false) {
-    if (!finished && time-lastSample<0.125) return;
+    // Keep short races at 8 Hz and bound the number of samples in longer races.
+    if (!finished && time-lastSample<Max(0.125,raceSeconds/1500.0)) return;
     array<string>@ state=Race::SaveBall().split("\n");
     double x=0,y=0,z=0,pitch=0,yaw=0,roll=0,vx=0,vy=0,vz=0;
     double viewPitch=0,viewYaw=0,viewRoll=0;

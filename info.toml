@@ -1,9 +1,9 @@
 [meta]
 name = "Ballest Party Mode"
-version = "0.5.11"
+version = "0.6.0"
 author = "Ballest Party Mode project"
 description = "Build a track with 2–4 players, race against the clock, and reveal results in a shared replay."
-min_host = "0.37.0"
+min_host = "0.38.0"
 
 [script]
 files = ["course.as", "race-record.as", "transport.as", "group.as", "build-preview.as", "main.as"]

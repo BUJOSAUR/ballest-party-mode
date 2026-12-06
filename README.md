@@ -6,14 +6,15 @@ Build and race a track together in Ballest of Them All. One player hosts a party
 
 ## Play
 
-Requires the official Ballest Plugin Manager **0.37.0 or newer**. Everyone in the party should use the same Party Mode version.
+Requires the official Ballest Plugin Manager **0.38.0 or newer**. Everyone in the party should use the same Party Mode version.
 
-1. Open **Ballest Party Mode** from the main menu and select **Host Party**. Invite friends through Steam or share the invite code. Friends can paste the code into the Party Mode menu.
+1. Open **Ballest Party Mode** from the main menu and select **Host Party**. Drag the menu by its background or close it with **X**. Use **End Party** or **Leave Party** to leave the lobby. Invite friends through Steam or share the invite code. Friends can paste the code into the Party Mode menu.
 2. Choose the build time, race time and number of rounds, then select **Start** when everyone is connected.
-3. Pick one of the three offered objects. Use **W** to move it, **E** to rotate it and **R** to scale it. **Reset scale** restores the original size. **Lock in object** confirms its transform. The build timer can also confirm the placement. The other players see an outline as you move the draft and the object itself once it is locked.
+3. Pick one of the three offered objects. Use **W** to move it, **E** to rotate it and **R** to scale it. **Reset scale** restores the original size. **Lock in object** confirms its transform. The build timer can also confirm the placement. The other players see an outline as you move the draft and the object itself once it is locked. Compatible surfaces take the player slot’s color: red, blue, green or yellow. Special materials keep their original appearance.
 4. Review the track from the wide camera and select **Ready**. The race starts when everyone is ready and the camera returns to the ball. Falling or pressing restart returns you to the start or checkpoint while the same clock keeps running.
-5. Finish before time runs out. The party waits for every result. The replay shows the available ghosts of finishers and reveals each place and time. Players who did not finish appear as DNF in the results. If everyone has a DNF, the round goes straight to results.
-6. Results stay on screen for five seconds before the next build. Earlier objects stay on the course. Use **Vote to Skip Replay** or find **Vote to Skip Race** in the race pause menu. The host can end the party after confirming **End Party**. Guests can select **Close** after the session ends.
+5. Finish before time runs out. The replay shows the available ghosts of verified finishers and reveals each place and time. An unavailable or inconsistent finish recording is shown as unverified. Players who did not finish appear as DNF. If there are no ghosts to show, the round goes straight to results.
+6. Results stay on screen for five seconds before the next build. Earlier objects stay on the course. **Vote to Skip Race** is in the top-right Party Mode panel. Hold **Alt** to free the cursor while driving. During a replay, use **Vote to Skip Replay**.
+7. Guests can select **Leave Party** in the panel or pause menu and confirm. The host and remaining guests can keep playing. The host can end the session with **End Party**, and the guests can close the resulting notice.
 
 ## Plugin contents
 
@@ -25,6 +26,10 @@ The plugin code and the original PROTOTIP map are available under the [MIT Licen
 
 ## Test status
 
+Version 0.6.0 was tested in two isolated game copies on one Windows PC with the official Manager 0.38.0. The copies loaded identical round maps with red and blue placements and kept those placements in the next round. The test also covered Reset scale, a confirmed placement appearing on the other client, an elevator retaining its original material, staggered Ready, and automatic progression after both players voted to skip the race. A subsequent round showed both finishers in a shared replay and moved both clients into the next build. Sandbox controls were used to reach the finish.
+
+The 0.5.12 candidate was tested with isolated local instances on the official Manager 0.38.0. With three participants, a guest left from the build menu in one session and disconnected during a race in another. The host and the remaining guest continued into the following round. The normal host end notice, guest Close, removal of temporary maps and preservation of a manually saved test map were also checked.
+
 Version 0.5.11 completed three consecutive rounds in two isolated game copies with the official Manager 0.37.0 on one Windows PC. The test covered joining by code, build timeout and confirmed placement on the other client, matching cumulative maps, the wide Ready camera and the native race camera, two finishers, one DNF, two DNFs, host-only End Party, guest Close, and temporary map cleanup. Game test controls were used to reach the goal.
 
-An earlier test package was played over Steam on two separate PCs and exposed several placement and round progression issues. Version 0.5.11 still needs a two-PC Steam test.
+An earlier test package was played over Steam on two separate PCs and exposed several placement and round progression issues. Version 0.6.0 still needs a two-PC Steam test.
