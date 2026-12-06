@@ -15,7 +15,7 @@ Requires the official Ballest Plugin Manager **0.38.0 or newer**. Everyone in th
 5. Finish before time runs out. The replay shows the available ghosts of verified finishers and reveals each place and time. An unavailable or inconsistent finish recording is shown as unverified. Players who did not finish appear as DNF. If there are no ghosts to show, the round goes straight to results.
 6. Results stay on screen for five seconds before the next build. Earlier objects stay on the course. **Vote to Skip Race** and **Give Up** are in the top-right Party Mode panel. Give Up (click twice to confirm) ends your run at once as a DNF, with no ghost in the replay. Hold **Alt** to free the cursor while driving. During a replay, use **Vote to Skip Replay**.
 7. After the last round everyone sees the **final standings**: a podium for the top three, a wide view of the finished course, and a table for every player. The player with the most round wins is the winner. Equal wins are decided by the best average time over the rounds that player finished; DNF rounds do not count toward the average. Select **Exit to Menu** to leave.
-7. Guests can select **Leave Party** in the panel or pause menu and confirm. The host and remaining guests can keep playing. The host can end the session with **End Party**, and the guests can close the resulting notice.
+8. Guests can select **Leave Party** in the panel or pause menu and confirm. The host and remaining guests can keep playing. The host can end the session with **End Party**, and the guests can close the resulting notice.
 
 ## Plugin contents
 
