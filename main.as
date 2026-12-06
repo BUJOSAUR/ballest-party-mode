@@ -3,6 +3,7 @@ const string VERSION = "0.6.1";
 const string GAME_FONT = "/Game/UI/Fonts/CocogoosePro.CocogoosePro";
 const double RESULTS_HOLD_SECONDS = 5;
 const int MIN_BUILD_SECONDS=5;
+const int MAX_RACE_SECONDS=180;
 const int MENU=0, BUILD_LOADING=1, BUILD=2, RACE_LOADING=3, RACING=5, REPLAY_LOADING=6, WATCHING=7, STOPPED=8;
 const int PARTY_DONE=13;
 int roundLimit=10;
@@ -55,6 +56,9 @@ UI::Button@ resetScale;
 UI::Button@ showResultsButton;
 UI::Button@ skipReplay;
 UI::Button@ skipRace;
+UI::Button@ giveUp;
+double giveUpArmedUntil=-1;
+bool giveUpQueued=false;
 UI::Button@ nextRound;
 UI::Text@ buildLegend;
 array<UI::Text@> choiceLabels(3);
@@ -83,7 +87,7 @@ bool CanSetDuration() { return phase==MENU && (Together::LobbyState()!="in lobby
 void SetDuration(int seconds)
 {
     if (!CanSetDuration()) return;
-    if (seconds<1 || seconds>600) { Notice("Enter a whole number from 1 to 600 seconds."); return; }
+    if (seconds<1 || seconds>MAX_RACE_SECONDS) { Notice("Enter a whole number from 1 to "+MAX_RACE_SECONDS+" seconds."); return; }
     raceSeconds=seconds; durationInput.value=""+seconds;
     if (Hosting()) Together::SetLobbyData("party_race_seconds",""+seconds);
 }
@@ -116,7 +120,7 @@ void ApplyRounds()
 void ApplyDuration()
 {
     string text=durationInput.typed;
-    if (text=="" || text.findFirstNotOf("0123456789")>=0 || text.length()>3) { Notice("Enter a whole number from 1 to 600 seconds."); return; }
+    if (text=="" || text.findFirstNotOf("0123456789")>=0 || text.length()>3) { Notice("Enter a whole number from 1 to "+MAX_RACE_SECONDS+" seconds."); return; }
     SetDuration(parseInt(text));
 }
 void Notice(const string &in text)
@@ -223,6 +227,8 @@ void Refresh()
     raceCursorHint.visible=voteOpen || raceExitOpen;
     raceCursorHint.text=racePauseUi?"Esc resumes":"Hold Alt for cursor";
     skipRace.visible=voteOpen && !mine.raceSkipVote;
+    giveUp.visible=voteOpen && !giveUpQueued;
+    giveUp.label=Host::Time()<giveUpArmedUntil?"Confirm Give Up":"Give Up";
     raceLeave.visible=raceExitOpen;
     raceLeave.label=CanEndParty()?"End Party":"Leave Party";
     if (voteOpen) {
@@ -232,7 +238,7 @@ void Refresh()
         if (raceVoteStatus.text!=voteText) raceVoteStatus.text=voteText;
         skipRace.visible=!mine.raceSkipVote;
     }
-    durationLabel.text="Race duration: "+raceSeconds+" s"+(CanSetDuration()?" (1-600 s)":"");
+    durationLabel.text="Race duration: "+raceSeconds+" s"+(CanSetDuration()?" (1-"+MAX_RACE_SECONDS+" s)":"");
     durationLabel.visible=phase==MENU;
     durationInput.visible=CanSetDuration(); durationApply.visible=CanSetDuration();
     for (uint i=0;i<3;i++) durationPresets[i].visible=CanSetDuration();
@@ -376,6 +382,7 @@ void Main()
     raceVotePanel.SetOffset(-24,0); raceVotePanel.zOrder=145;
     @raceVoteStatus=raceVotePanel.AddText("Skip race",16); raceVotePanel.NewRow();
     @skipRace=raceVotePanel.AddButton("Vote to Skip Race"); Highlight(skipRace);
+    @giveUp=raceVotePanel.AddButton("Give Up"); giveUp.SetTooltip("End your run now as a DNF");
     @raceLeave=raceVotePanel.AddButton("Leave Party"); raceLeave.visible=false;
     raceVotePanel.NewRow(); @raceCursorHint=raceVotePanel.AddText("Hold Alt for cursor",12);
     raceVotePanel.visible=false;
@@ -470,6 +477,13 @@ void Update(float dt)
     {
         Participant@ mine=Me();
         if (mine !is null && !mine.skip) { mine.skip=true; Enqueue("SKIP|"+session+"|"+roundNumber); }
+    }
+    if (giveUp.Clicked() && CanVoteSkipRace() && !giveUpQueued)
+    {
+        // Two clicks so a stray click cannot end the run.
+        if (Host::Time()<giveUpArmedUntil) { giveUpQueued=true; giveUpArmedUntil=-1; }
+        else giveUpArmedUntil=Host::Time()+3;
+        lastUi=-100;
     }
     if (skipRace.Clicked() && CanVoteSkipRace() && !Me().raceSkipVote)
     {

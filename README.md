@@ -9,11 +9,11 @@ Build and race a track together in Ballest of Them All. One player hosts a party
 Requires the official Ballest Plugin Manager **0.38.0 or newer**. Everyone in the party should use the same Party Mode version.
 
 1. Open **Ballest Party Mode** from the main menu and select **Host Party**. Drag the menu by its background or close it with **X**. Use **End Party** or **Leave Party** to leave the lobby. Invite friends through Steam or share the invite code. Friends can paste the code into the Party Mode menu.
-2. Choose the build time, race time and number of rounds, then select **Start** when everyone is connected.
+2. Choose the build time, race time (up to 180 s) and number of rounds, then select **Start** when everyone is connected.
 3. Pick one of the three offered objects. Use **W** to move it, **E** to rotate it and **R** to scale it. **Reset scale** restores the original size. **Lock in object** confirms its transform. The build timer can also confirm the placement. The other players see an outline as you move the draft and the object itself once it is locked. Compatible surfaces take the player slot’s color: red, blue, green or yellow. Special materials keep their original appearance.
 4. Review the track from the wide camera and select **Ready**. The race starts when everyone is ready and the camera returns to the ball. Falling or pressing restart returns you to the start or checkpoint while the same clock keeps running.
 5. Finish before time runs out. The replay shows the available ghosts of verified finishers and reveals each place and time. An unavailable or inconsistent finish recording is shown as unverified. Players who did not finish appear as DNF. If there are no ghosts to show, the round goes straight to results.
-6. Results stay on screen for five seconds before the next build. Earlier objects stay on the course. **Vote to Skip Race** is in the top-right Party Mode panel. Hold **Alt** to free the cursor while driving. During a replay, use **Vote to Skip Replay**.
+6. Results stay on screen for five seconds before the next build. Earlier objects stay on the course. **Vote to Skip Race** and **Give Up** are in the top-right Party Mode panel. Give Up (click twice to confirm) ends your run at once as a DNF, with no ghost in the replay. Hold **Alt** to free the cursor while driving. During a replay, use **Vote to Skip Replay**.
 7. Guests can select **Leave Party** in the panel or pause menu and confirm. The host and remaining guests can keep playing. The host can end the session with **End Party**, and the guests can close the resulting notice.
 
 ## Plugin contents
@@ -24,7 +24,10 @@ Party Mode measures time from the first active frame of each local attempt. It r
 
 The plugin code and the original PROTOTIP map are available under the [MIT License](LICENSE). Ballest's models, textures and other game assets remain part of the game.
 
-## Stability changes in 0.6.1
+## Changes in 0.6.1
+
+- **Give Up** button during the race: two clicks end your run as a DNF (shown as "DNF (gave up)"), with no ghost in the replay. Vote to Skip Race stays as before.
+- The race time limit is now **1–180 s** (was up to 600 s). Shorter races keep replay transfers small and fast.
 
 - One player with a broken connection, a stopped plugin or a different track no longer ends the party for everyone. The host removes that player and the others continue. Only losing the host ends the party.
 - Every client sends a small heartbeat. The host shares who is still in the party, so all clients wait for the same players. A guest that loses the host for 60 s gets a clear message.

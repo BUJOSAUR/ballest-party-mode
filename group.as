@@ -3,7 +3,7 @@ class Participant {
     bool departed=false, unverified=false, resultsReceived=false;
     double missingSince=-1;
     bool placed=false,previewed=false,ready=false,terminal=false,replayReady=false,done=false,skip=false;
-    bool raceSkipVote=false,skippedRace=false;
+    bool raceSkipVote=false,skippedRace=false,gaveUp=false;
     double finish=-1;
     int ghost=-1;
     int replayBall=0;
@@ -157,6 +157,8 @@ void GroupNewRound() {
     watchQueued=false;
     fallbackPlayback=false;
     raceSkipCommitted=false;
+    giveUpQueued=false;
+    giveUpArmedUntil=-1;
     buildCommitted=false;
     committedBuild="";
     raceSawGo=false;
@@ -173,7 +175,7 @@ void GroupNewRound() {
         p.placed=false; p.previewed=false; p.ready=false; p.terminal=false; p.unverified=false;
         p.resultsReceived=false;
         p.replayReady=false; p.done=false; p.skip=false;
-        p.raceSkipVote=false; p.skippedRace=false;
+        p.raceSkipVote=false; p.skippedRace=false; p.gaveUp=false;
         p.finish=-1; p.ghost=-1; p.replayBall=0; p.replayDuration=0;
         p.draftSequence=0;
     }
@@ -289,9 +291,10 @@ void GroupBlob(const string &in from,const string &in kind,const string &in payl
 }
 
 void AcceptFinishPayload(Participant@ p, const string &in payload) {
-    if (payload=="DNF" || payload=="VOTE") {
+    if (payload=="DNF" || payload=="VOTE" || payload=="GIVEUP") {
         p.terminal=true;
         p.skippedRace=payload=="VOTE";
+        p.gaveUp=payload=="GIVEUP";
         return;
     }
     int line=payload.findFirst("\n");
@@ -333,7 +336,7 @@ void StartLocalRace() {
 void GroupControl(const string &in from,array<string>@ p) {
     if(p.length()==0 || phase==STOPPED) return;
     if(p[0]=="START") {
-        if(from!=Together::LobbyOwnerId() || Hosting() || sessionActive || !Compatible() || p.length()!=6 || p[3]!=Roster() || p[4].length()>3 || p[4].findFirstNotOf("0123456789")>=0 || parseInt(p[4])<1 || parseInt(p[4])>100 || p[2].length()>3 || p[2].findFirstNotOf("0123456789")>=0 || parseInt(p[2])<1 || parseInt(p[2])>600 || p[5].length()>3 || p[5].findFirstNotOf("0123456789")>=0 || parseInt(p[5])<MIN_BUILD_SECONDS || parseInt(p[5])>600) {Abort("Invalid party start or roster.");return;}
+        if(from!=Together::LobbyOwnerId() || Hosting() || sessionActive || !Compatible() || p.length()!=6 || p[3]!=Roster() || p[4].length()>3 || p[4].findFirstNotOf("0123456789")>=0 || parseInt(p[4])<1 || parseInt(p[4])>100 || p[2].length()>3 || p[2].findFirstNotOf("0123456789")>=0 || parseInt(p[2])<1 || parseInt(p[2])>MAX_RACE_SECONDS || p[5].length()>3 || p[5].findFirstNotOf("0123456789")>=0 || parseInt(p[5])<MIN_BUILD_SECONDS || parseInt(p[5])>600) {Abort("Invalid party start or roster.");return;}
         if (p[1].length()!=24 || p[1].findFirstNotOf("0123456789abcdefABCDEF")>=0) { Abort("Invalid party identity."); return; }
         raceSeconds=parseInt(p[2]);roundLimit=parseInt(p[4]);buildSeconds=parseInt(p[5]);Begin(p[1]);return;
     }
@@ -373,9 +376,9 @@ void GroupControl(const string &in from,array<string>@ p) {
         if (phase==RACE_LOADING || phase==RACING) raceSkipCommitted=true;
         return;
     }
-    if (p[0]=="DNF" && (p.length()==3 || (p.length()==4 && p[3]=="vote")) &&
+    if (p[0]=="DNF" && (p.length()==3 || (p.length()==4 && (p[3]=="vote" || p[3]=="giveup"))) &&
         !sender.terminal) {
-        string value=p.length()==4?"VOTE":"DNF";
+        string value=p.length()==3?"DNF":p[3]=="vote"?"VOTE":"GIVEUP";
         if (phase==RACING) AcceptFinishPayload(sender,value);
         else if (phase==RACE_LOADING && !Hosting() && Me().ready && sender.ready) sender.pendingFinish=value;
         return;
@@ -485,6 +488,13 @@ void UpdateLocalResult(double now) {
             AcceptFinish(p,-1,"");
             Enqueue("UNVERIFIED|"+session+"|"+roundNumber);
         }
+    } else if (giveUpQueued) {
+        // Giving up is a DNF with no recording, so no ghost appears in the replay.
+        p.terminal=true;
+        p.gaveUp=true;
+        Enqueue("DNF|"+session+"|"+roundNumber+"|giveup");
+        Race::HideBall(true);
+        Log::Info("PARTY gave up round="+roundNumber);
     } else if (raceSkipCommitted || elapsed>=raceSeconds) {
         p.terminal=true;
         p.skippedRace=raceSkipCommitted && elapsed<raceSeconds;
@@ -636,7 +646,7 @@ void ShowResults(double now) {
         Participant@ p=players[i];
         if (p.departed) { shown+=p.name+" - Left party\n"; continue; }
         if (p.unverified) { shown+=p.name+" - Finish unverified\n"; continue; }
-        if (p.finish<=0) { shown+=p.name+(p.skippedRace?" - DNF (race skipped)\n":" - DNF (time limit)\n"); continue; }
+        if (p.finish<=0) { shown+=p.name+(p.gaveUp?" - DNF (gave up)\n":p.skippedRace?" - DNF (race skipped)\n":" - DNF (time limit)\n"); continue; }
         if (!revealAll && p.ghost>=0 && clock+0.001<(fallbackPlayback?p.replayDuration:Replay::GhostDuration(p.ghost))) { allShown=false; continue; }
         int rank=1;
         bool tie=false;
@@ -675,8 +685,9 @@ void ApplyReplayCut(const string &in value) {
         string entry=fields[i+2];
         p.terminal=true; p.done=false;
         p.skippedRace=entry=="V";
+        p.gaveUp=entry=="G";
         p.unverified=entry=="U";
-        p.finish=entry=="D" || p.skippedRace || p.unverified?-1:parseFloat(entry);
+        p.finish=entry=="D" || p.skippedRace || p.gaveUp || p.unverified?-1:parseFloat(entry);
     }
     ResetRaceClock();
     ShowResultsOnly();
@@ -698,7 +709,7 @@ void CheckReplayTransfer(double now) {
     for (uint i=0;i<players.length();i++) {
         Participant@ p=players[i];
         value+="|"+(p.finish>0?formatFloat(p.finish,"",0,6):
-            !p.terminal || p.unverified?"U":p.skippedRace?"V":"D");
+            !p.terminal || p.unverified?"U":p.gaveUp?"G":p.skippedRace?"V":"D");
     }
     if (Together::SetLobbyData("party_replay_cut",value)) ApplyReplayCut(value);
 }
@@ -870,7 +881,7 @@ void GroupUpdate() {
     if(current!="" && !Hosting() && !sessionActive) {
         string count=Together::LobbyData("party_rounds");
         if(count.length()>0 && count.length()<=3 && count.findFirstNotOf("0123456789")<0 && parseInt(count)>=1 && parseInt(count)<=100) roundLimit=parseInt(count);
-        string shared=Together::LobbyData("party_race_seconds");if(shared.length()>0 && shared.length()<=3 && shared.findFirstNotOf("0123456789")<0 && parseInt(shared)>=1 && parseInt(shared)<=600) raceSeconds=parseInt(shared);
+        string shared=Together::LobbyData("party_race_seconds");if(shared.length()>0 && shared.length()<=3 && shared.findFirstNotOf("0123456789")<0 && parseInt(shared)>=1 && parseInt(shared)<=MAX_RACE_SECONDS) raceSeconds=parseInt(shared);
         string build=Together::LobbyData("party_build_seconds");if(build.length()>0 && build.length()<=3 && build.findFirstNotOf("0123456789")<0 && parseInt(build)>=MIN_BUILD_SECONDS && parseInt(build)<=600) buildSeconds=parseInt(build);
     }
     if(current!="" && !sessionActive && Host::Time()-lastHello>3) {Together::SendPluginMessage("H7|"+VERSION);lastHello=Host::Time();}
