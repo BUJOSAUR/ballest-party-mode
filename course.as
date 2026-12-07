@@ -161,16 +161,81 @@ void ClearPresentation() {
     Hud::HideEditor(false);
 }
 
-void CloseCourse(bool toMenu) {
+void CloseCourse(bool toMenu, bool viaEditor=true) {
+    bool localRace=Race::OnTrack() && !Editor::IsOpen();
+    string snapshot=localRace && toMenu && viaEditor?BuildSnapshot():"";
     ClearPresentation();
     ResetRaceClock();
     Race::ContinuousRespawn(false);
-    // The final standings keep the course loaded while the menu footer is already visible,
-    // so leave whenever the player is still on a track or in the editor.
-    if (toMenu && (Race::OnTrack() || Editor::IsOpen() || !UI::MainMenuShown())) Together::Leave();
+    if (toMenu) {
+        if (localRace && viaEditor) StartExitViaEditor(snapshot);
+        else if (Race::OnTrack() || Editor::IsOpen() || !UI::MainMenuShown()) Together::Leave();
+    }
     buildFile=RemoveMap(buildFile);
     raceFile=RemoveMap(raceFile);
     additions.resize(0);
+}
+
+// ---- Leaving a race for the main menu.
+// A race opened with Tracks::OpenLocal cannot be left by a plugin, and the game's own pause-menu
+// "exit" does not leave it either (seen in a two-PC party). Together::Leave does return to the main
+// menu from the editor, as the build phase already relies on. So open a temporary copy of the course
+// in the editor and leave from there.
+string exitFile="";
+int exitOpening=-1;
+double exitSince=-1, exitEditorAt=-1;
+bool exitLeft=false, exitHint=false;
+
+void StartExitViaEditor(const string &in snapshot) {
+    if (exitSince>=0) return;
+    exitFile=snapshot==""?"":Tracks::CreateTemporaryMap("party-exit",snapshot);
+    if (exitFile!="") {
+        array<string>@ paths=Together::SavedMaps();
+        for (uint i=0; i<paths.length(); i++) {
+            string path=paths[i];
+            if (path.length()<=exitFile.length() || path.substr(path.length()-exitFile.length())!=exitFile) continue;
+            exitOpening=Host::MapNumber();
+            Together::HostNextEditor(false);
+            if (Together::OpenMap(path)) {
+                exitSince=Host::Time(); exitEditorAt=-1; exitLeft=false;
+                Log::Info("PARTY leaving the race through the editor");
+                return;
+            }
+            break;
+        }
+    }
+    exitFile=RemoveMap(exitFile);
+    exitHint=true;
+    Log::Warn("PARTY could not open the editor to leave the race");
+}
+
+void UpdateExitRoute() {
+    if (exitHint) {
+        exitHint=false;
+        if (Race::OnTrack() && !Race::IsPaused()) Race::SetPaused(true);
+        window.visible=true;
+        Notice("Press Esc and choose exit to return to the main menu.");
+    }
+    if (exitSince<0) return;
+    double now=Host::Time();
+    bool editorReady=Editor::IsOpen() && !Editor::IsTesting() && Host::MapNumber()!=exitOpening;
+    if (!exitLeft && editorReady) {
+        if (exitEditorAt<0) exitEditorAt=now;
+        if (now-exitEditorAt>=1.0) {
+            exitFile=RemoveMap(exitFile);
+            Together::Leave();
+            exitLeft=true;
+        }
+    } else if (exitLeft && !Editor::IsOpen() && !Race::OnTrack()) {
+        exitSince=-1;
+        Log::Info("PARTY back at the main menu");
+    }
+    if (exitSince>=0 && now-exitSince>60) {
+        exitSince=-1;
+        exitFile=RemoveMap(exitFile);
+        if (Race::OnTrack() || Editor::IsOpen()) exitHint=true;
+        Log::Warn("PARTY leaving through the editor timed out");
+    }
 }
 
 bool OpenBuild() {

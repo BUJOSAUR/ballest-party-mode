@@ -14,7 +14,7 @@ Requires the official Ballest Plugin Manager **0.38.0 or newer**. Everyone in th
 4. Review the track from the wide camera and select **Ready**. The race starts when everyone is ready and the camera returns to the ball. Falling or pressing restart returns you to the start or checkpoint while the same clock keeps running.
 5. Finish before time runs out. The replay shows the available ghosts of verified finishers and reveals each place and time. An unavailable or inconsistent finish recording is shown as unverified. Players who did not finish appear as DNF. If there are no ghosts to show, the round goes straight to results.
 6. Results stay on screen for five seconds before the next build. Earlier objects stay on the course. **Vote to Skip Race** and **Give Up** are in the top-right Party Mode panel. Give Up (click twice to confirm) ends your run at once as a DNF, with no ghost in the replay. Hold **Alt** to free the cursor while driving. During a replay, use **Vote to Skip Replay**.
-7. After the last round everyone sees the **final standings**: a podium for the top three, a wide view of the finished course, and a table for every player. The player with the most round wins is the winner. Equal wins are decided by the best average time over the rounds that player finished; DNF rounds do not count toward the average. Select **Exit to Menu**, then **Exit** in the pause menu, to leave.
+7. After the last round everyone sees the **final standings**: a podium for the top three, a wide view of the finished course, and a table for every player. The player with the most round wins is the winner. Equal wins are decided by the best average time over the rounds that player finished; DNF rounds do not count toward the average. Select **Exit to Menu** to leave.
 8. Guests can select **Leave Party** in the panel or pause menu and confirm. The host and remaining guests can keep playing. The host can end the session with **End Party**, and the guests can close the resulting notice.
 
 ## Plugin contents
@@ -24,6 +24,10 @@ The plugin contains AngelScript, the original PROTOTIP course, and map-item temp
 Party Mode measures time from the first active frame of each local attempt. It reads ball samples through the Manager and sends a replay only after the game confirms a finish. The results and the time limit use the same Party Mode clock.
 
 The plugin code and the original PROTOTIP map are available under the [MIT License](LICENSE). Ballest's models, textures and other game assets remain part of the game.
+
+## Changes in 0.6.5
+
+- **Exit to Menu, End Party and Leave Party now reach the main menu from a race.** A plugin cannot leave a race it opened, and in a two-PC party the game's own pause-menu exit did not leave it either. Party Mode now opens a temporary copy of the course in the editor and leaves from there, the same way each build phase starts. If that fails, the pause menu opens with a hint.
 
 ## Changes in 0.6.4
 
@@ -60,7 +64,7 @@ Follow-up to the registry review of 0.6.3:
 
 ## Test status
 
-Version 0.6.4 was tested in two sandboxed game copies on one PC with the official Manager 0.38.0 (the same checks as 0.6.2 below, plus the pause menu after Exit to Menu). Version 0.6.2 was tested in two sandboxed game copies on one PC with the official Manager 0.38.0: race time limit, build timer auto-lock, matching maps and player colors, auto Ready, Give Up with confirmation and no ghost, unanimous race skip, final standings on both copies, and a guest closing the game mid-race while the host continued to the next round. That test found the Exit to Menu issue fixed in 0.6.3.
+Version 0.6.4 was played over Steam on two PCs: building, races, Vote to Skip Race, Vote to Skip Replay, DNF and a full party all worked; only leaving the course for the main menu did not (fixed in 0.6.5). Version 0.6.5 was tested in two sandboxed game copies with the official Manager 0.38.0, including Exit to Menu from the final standings reaching the main menu for host and guest. Version 0.6.4 was also tested in two sandboxed game copies on one PC with the official Manager 0.38.0 (the same checks as 0.6.2 below, plus the pause menu after Exit to Menu). Version 0.6.2 was tested in two sandboxed game copies on one PC with the official Manager 0.38.0: race time limit, build timer auto-lock, matching maps and player colors, auto Ready, Give Up with confirmation and no ghost, unanimous race skip, final standings on both copies, and a guest closing the game mid-race while the host continued to the next round. That test found the Exit to Menu issue fixed in 0.6.3.
 
 
 Version 0.6.0 was tested in two isolated game copies on one Windows PC with the official Manager 0.38.0. The copies loaded identical round maps with red and blue placements and kept those placements in the next round. The test also covered Reset scale, a confirmed placement appearing on the other client, an elevator retaining its original material, staggered Ready, and automatic progression after both players voted to skip the race. A subsequent round showed both finishers in a shared replay and moved both clients into the next build. Sandbox controls were used to reach the finish.

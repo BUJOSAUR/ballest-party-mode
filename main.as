@@ -1,5 +1,5 @@
 // One party, repeated local races of the same cumulative PROTOTIP snapshot.
-const string VERSION = "0.6.4";
+const string VERSION = "0.6.5";
 const string GAME_FONT = "/Game/UI/Fonts/CocogoosePro.CocogoosePro";
 const double RESULTS_HOLD_SECONDS = 5;
 const int MIN_BUILD_SECONDS=5;
@@ -425,6 +425,7 @@ void JoinCode()
 }
 void Update(float dt)
 {
+    UpdateExitRoute();
     if (phase==PARTY_DONE) { UpdatePodium(); return; }
     if (hostEndAt>=0) {
         if (Host::Time()>=hostEndAt) ReturnToMenu();
@@ -522,4 +523,4 @@ void Update(float dt)
     }
     GroupUpdate();
 }
-void OnDisabled() { UI::SetCursorVisible(false); CloseCourse(sessionActive); Together::LeaveLobby(); }
+void OnDisabled() { UI::SetCursorVisible(false); CloseCourse(sessionActive,false); exitFile=RemoveMap(exitFile); Together::LeaveLobby(); }

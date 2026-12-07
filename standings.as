@@ -169,15 +169,8 @@ void UpdatePodium() {
     else if (UI::MainMenuShown() && !Race::OnTrack()) ReturnToMenu(false);
 }
 
-// ReturnToMenu calls Together::Leave, which ends an editor session but leaves a race opened with
-// Tracks::OpenLocal loaded. So after closing the party, open the game's pause menu, whose Exit
-// returns to the main menu.
+// ReturnToMenu closes the course; from a race it goes to the main menu through the editor
+// (see StartExitViaEditor in course.as).
 void LeavePodium() {
-    bool onCourse=Race::OnTrack();
     ReturnToMenu();
-    if (!onCourse || !Race::OnTrack()) return;
-    if (Race::IsPaused() || Race::SetPaused(true)) return;
-    window.visible=true;
-    Notice("Press Esc and choose Exit to return to the main menu.");
-    Log::Warn("PARTY could not open the pause menu after the final standings");
 }
