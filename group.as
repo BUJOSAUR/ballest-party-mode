@@ -827,7 +827,7 @@ void GroupRound() {
             // OpenMap has already copied the map into the editor. Its original
             // staging file can be removed before the editor accepts manual saves.
             buildFile=RemoveMap(buildFile);
-            // The editor's own toolbar stays visible (grid, angle snap, camera speed).
+            Hud::HideEditor(true);
             SelectOffers();
             BuildZoneBaseline();
             buildDeadline=now+buildSeconds;
