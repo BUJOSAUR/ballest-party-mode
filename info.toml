@@ -1,6 +1,6 @@
 [meta]
 name = "Ballest Party Mode"
-version = "0.6.5"
+version = "0.6.6"
 author = "Ballest Party Mode project"
 description = "Build a track with 2–4 players, race against the clock, and reveal results in a shared replay."
 min_host = "0.38.0"

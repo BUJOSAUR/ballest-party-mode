@@ -1,5 +1,5 @@
 // One party, repeated local races of the same cumulative PROTOTIP snapshot.
-const string VERSION = "0.6.5";
+const string VERSION = "0.6.6";
 const string GAME_FONT = "/Game/UI/Fonts/CocogoosePro.CocogoosePro";
 const double RESULTS_HOLD_SECONDS = 5;
 const int MIN_BUILD_SECONDS=5;
@@ -311,6 +311,9 @@ void Refresh()
     }
     if (phase==MENU && Together::LobbyState()!="none" && Together::LobbyState()!="in lobby")
         help="Connecting: "+Together::LobbyState();
+    string waiting=phase==STOPPED?"":WaitingFor();
+    if (waiting!="") help+=(help==""?"":"\n")+waiting;
+    if (freeCam && (phase==RACE_LOADING || phase==WATCHING)) help+=(help==""?"":"\n")+"Right mouse + W A S D: move the camera";
     if (Host::Time()<noticeUntil && phase!=STOPPED) help=notice;
     if (detail.text!=help) detail.text=help;
     detail.visible=help!="";
@@ -426,6 +429,7 @@ void JoinCode()
 void Update(float dt)
 {
     UpdateExitRoute();
+    UpdateFreeCam(dt);
     if (phase==PARTY_DONE) { UpdatePodium(); return; }
     if (hostEndAt>=0) {
         if (Host::Time()>=hostEndAt) ReturnToMenu();

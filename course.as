@@ -155,7 +155,7 @@ string RemoveMap(const string &in file) {
 void ClearPresentation() {
     Replay::StopGhosts();
     RemoveReplayBalls();
-    Camera::Release();
+    ReleaseCamera();
     Race::HideBall(false);
     Hud::HideGame(false);
     Hud::HideEditor(false);
@@ -343,6 +343,7 @@ int SpawnOffer(int index, const array<double> &in transform, int slot) {
 bool ChooseOffer(int choice) {
     if (choice<0 || choice>=int(offers.length()) || selected>=0) return false;
     array<double> transform=InitialOfferTransform(offers[choice]);
+    StartPieceProbe(offers[choice],transform);
     pieceId=SpawnOffer(offers[choice],transform,Index(Together::OwnId()));
     if (pieceId<0) return false;
     selected=choice;
@@ -354,7 +355,7 @@ array<double> InitialOfferTransform(int index) {
     // Separate initial locations by roster order so untouched choices do not overlap.
     double y=startY-715.0-350.0*Index(Together::OwnId());
     array<double> transform={startX+455,y,startZ+32,0,0,0,1,1,1};
-    if (!ValidTransform(index,transform)) transform[0]=finishX-catalogue[index].radius-finishHalf[0]-25;
+    if (!BoundsClear(index,transform)) transform[0]=finishX-catalogue[index].radius-finishHalf[0]-25;
     return transform;
 }
 
@@ -384,10 +385,12 @@ bool ResetOfferScale() {
     if (made.length()!=1) return false;
     pieceId=made[0];
     ApplyPlayerMaterial(pieceId,offers[selected],Index(Together::OwnId()));
-    if (ValidTransform(offers[selected],v)) safeTransform=v;
+    if (ValidTransform(offers[selected],v) && BoundsClear(offers[selected],v)) safeTransform=v;
     return true;
 }
 
+// A placement every client accepts: a known object with a sane transform. Keeping the start and
+// finish clear is checked by the placing player (LockableHere), against the object's real shape.
 bool ValidTransform(int index, const array<double> &in v) {
     if (index<0 || index>=int(catalogue.length()) || v.length()!=9) return false;
     for (uint i=0; i<6; i++) {
@@ -396,8 +399,82 @@ bool ValidTransform(int index, const array<double> &in v) {
     }
     // Positive scale only: no mirrored or huge objects.
     for (uint i=6; i<9; i++) if (!(v[i]>=0.05 && v[i]<=10)) return false;
+    return true;
+}
+
+// The object's whole bounding box stays out of both zones. Strict: a curved or hollow object's box
+// also covers empty space. Used where the object is not in the editor yet, and as a fallback.
+bool BoundsClear(int index, const array<double> &in v) {
     return !BlocksArea(catalogue[index].bounds,v,startX,startY,startZ,startHalf) &&
         !BlocksArea(catalogue[index].bounds,v,finishX,finishY,finishZ,finishHalf);
+}
+
+// ---- Real-shape check for the start and finish zones.
+// Vertical sweeps cover both zones. Their hits are recorded when the build map loads, before any
+// object of this round is in it. Later, a sweep that hits closer than that means the placed object
+// itself reaches into the zone. Thin objects cannot slip between sweeps: they are 40 units apart
+// with a 22-unit radius.
+array<double> zoneRays, zoneBaseline;
+bool sweepsSeePieces=false, probePending=false;
+double probeAt=-1;
+array<double> probeTransform, probeRays, probeBaseline;
+
+double SweepHit(const array<double> &in rays, uint i) {
+    double fraction=1;
+    if (!Camera::Sweep(rays[i],rays[i+1],rays[i+2],rays[i+3],rays[i+4],rays[i+5],22,fraction)) return 1;
+    return fraction<1?fraction:1;
+}
+
+void AddColumnRays(array<double> &inout rays, double x0, double y0, double z0, double hx, double hy, double top, double bottom) {
+    int nx=int(Math::ceil(2*hx/40))+1, ny=int(Math::ceil(2*hy/40))+1;
+    for (int i=0;i<nx;i++) for (int j=0;j<ny;j++) {
+        double x=x0-hx+2*hx*i/Max(1.0,double(nx-1)), y=y0-hy+2*hy*j/Max(1.0,double(ny-1));
+        rays.insertLast(x); rays.insertLast(y); rays.insertLast(top);
+        rays.insertLast(x); rays.insertLast(y); rays.insertLast(bottom);
+    }
+}
+
+void BuildZoneBaseline() {
+    zoneRays.resize(0); zoneBaseline.resize(0);
+    AddColumnRays(zoneRays,startX,startY,startZ,startHalf[0],startHalf[1],startZ+startHalf[2],startZ-startHalf[2]);
+    AddColumnRays(zoneRays,finishX,finishY,finishZ,finishHalf[0],finishHalf[1],finishZ+finishHalf[2],finishZ-finishHalf[2]);
+    for (uint i=0;i<zoneRays.length();i+=6) zoneBaseline.insertLast(SweepHit(zoneRays,i));
+    sweepsSeePieces=false; probePending=false;
+}
+
+bool PieceInZones() {
+    for (uint i=0;i<zoneRays.length();i+=6)
+        if (SweepHit(zoneRays,i)<zoneBaseline[i/6]-0.01) return true;
+    return false;
+}
+
+// Before trusting the sweeps, check once per round that they hit editor objects at all.
+void StartPieceProbe(int index, const array<double> &in v) {
+    probeTransform=v; probeRays.resize(0); probeBaseline.resize(0);
+    array<double>@ b=catalogue[index].bounds;
+    AddColumnRays(probeRays,v[0]+b[0],v[1]+b[1],0,b[3]*0.8,b[4]*0.8,v[2]+b[2]+b[5]+20,v[2]+b[2]-b[5]-20);
+    for (uint i=0;i<probeRays.length();i+=6) probeBaseline.insertLast(SweepHit(probeRays,i));
+    probePending=true; probeAt=Host::Time()+0.15;
+}
+
+void UpdatePieceProbe() {
+    if (!probePending || Host::Time()<probeAt) return;
+    probePending=false;
+    array<double> v;
+    if (!ReadOfferTransform(v)) return;
+    for (uint i=0;i<3;i++) if (Math::abs(v[i]-probeTransform[i])>1) {
+        Log::Info("PARTY shape check skipped, object moved (bounding box) round="+roundNumber);
+        return;   // moved already: keep the strict check
+    }
+    for (uint i=0;i<probeRays.length();i+=6)
+        if (SweepHit(probeRays,i)<probeBaseline[i/6]-0.01) { sweepsSeePieces=true; break; }
+    Log::Info("PARTY shape check "+(sweepsSeePieces?"on":"off (bounding box)")+" round="+roundNumber);
+}
+
+// Can the player lock the object where it is now?
+bool LockableHere(int index, const array<double> &in v) {
+    if (!ValidTransform(index,v)) return false;
+    return sweepsSeePieces?!PieceInZones():BoundsClear(index,v);
 }
 
 bool BlocksArea(const array<double> &in bounds,const array<double> &in v,double x0,double y0,double z0,
@@ -493,6 +570,54 @@ void ShowCourseOverview() {
     Hud::HideGame(true);
     Race::HideBall(true);
     // Wide oblique view of PROTOTIP, with the goal left and the near start right.
-    if (Camera::Take()) Camera::Set(-2700,-5300,11550,-39,68,76);
+    StartFreeCam(-2700,-5300,11550,-39,68);
     window.visible=true;
+}
+
+// ---- Free camera for the Ready view, the replay, the results and the final standings.
+// A race has no free camera of its own (the editor has one), so this works like the editor's:
+// hold the right mouse button to look around, W A S D to move, Q and E for down and up,
+// Shift to go faster.
+bool freeCam=false;
+double camX=0, camY=0, camZ=0, camPitch=0, camYaw=0;
+float camMouseX=-1, camMouseY=-1;
+
+void StartFreeCam(double x, double y, double z, double pitch, double yaw) {
+    if (freeCam && Camera::IsTaken()) return;   // keep where the player has moved it
+    if (!Camera::Take() && !Camera::IsTaken()) return;
+    camX=x; camY=y; camZ=z; camPitch=pitch; camYaw=yaw;
+    camMouseX=-1;
+    freeCam=true;
+    Camera::Set(camX,camY,camZ,camPitch,camYaw,76);
+}
+
+void ReleaseCamera() {
+    freeCam=false;
+    Camera::Release();
+}
+
+void UpdateFreeCam(float dt) {
+    if (!freeCam) return;
+    if (!Camera::IsTaken()) { freeCam=false; return; }
+    bool look=Input::Down(Input::MouseRight);
+    float mx=0, my=0;
+    if (look && Input::MousePosition(mx,my)) {
+        if (camMouseX>=0) {
+            camYaw+=(mx-camMouseX)*0.25;
+            camPitch=Max(-89.0,-Max(-89.0,-(camPitch-(my-camMouseY)*0.25)));
+        }
+        camMouseX=mx; camMouseY=my;
+    } else camMouseX=-1;
+    if (look) {
+        double step=(Input::Down(Input::Shift)?3600.0:1400.0)*Max(0.0,-Max(-0.1,-double(dt)));
+        const double r=0.017453292519943295;
+        double cp=Math::cos(camPitch*r), sp=Math::sin(camPitch*r), cy=Math::cos(camYaw*r), sy=Math::sin(camYaw*r);
+        double forward=(Input::Down(Input::W)?1:0)-(Input::Down(Input::S)?1:0);
+        double right=(Input::Down(Input::D)?1:0)-(Input::Down(Input::A)?1:0);
+        double up=(Input::Down(Input::E)?1:0)-(Input::Down(Input::Q)?1:0);
+        camX+=step*(forward*cp*cy-right*sy);
+        camY+=step*(forward*cp*sy+right*cy);
+        camZ+=step*(forward*sp+up);
+    }
+    Camera::Set(camX,camY,camZ,camPitch,camYaw,76);
 }

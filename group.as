@@ -224,7 +224,7 @@ void GroupSubmit(bool timedOut=false) {
     int index=offers[selected<0?0:selected];
     array<double> transform;
     string item;
-    if (selected>=0 && ReadOfferTransform(transform)) item=EncodePlacement(index,transform);
+    if (selected>=0 && ReadOfferTransform(transform) && LockableHere(index,transform)) item=EncodePlacement(index,transform);
     if (timedOut && item=="") {
         item=EncodePlacement(index,safeTransform);
         if (item=="") item=EncodePlacement(index,InitialOfferTransform(index));
@@ -244,10 +244,15 @@ void GroupSubmit(bool timedOut=false) {
     Log::Info("PARTY committed participant="+p.id+" round="+roundNumber+(timedOut?" timeout":" manual"));
 }
 
+double lastLockCheck=-100;
 void RememberDraft() {
+    UpdatePieceProbe();
     array<double> transform;
     if (ownPlaced || selected<0 || !ReadOfferTransform(transform)) return;
-    if (ValidTransform(offers[selected],transform)) safeTransform=transform;
+    // The shape check sweeps the zones, so run it a few times a second rather than every frame.
+    if (Host::Time()-lastLockCheck<0.25) return;
+    lastLockCheck=Host::Time();
+    if (LockableHere(offers[selected],transform)) safeTransform=transform;
 }
 
 void ShowLockedPlacements() {
@@ -334,7 +339,7 @@ void AcceptFinish(Participant@ p, double finish, const string &in recording) {
 }
 
 void StartLocalRace() {
-    Camera::Release();
+    ReleaseCamera();
     Race::HideBall(false);
     UI::SetCursorVisible(false);
     Hud::HideGame(false);
@@ -466,6 +471,39 @@ bool FinishWithoutHost() {
     finalHeading.text="Final standings (host left early)";
     Log::Warn("PARTY final standings shown without the host");
     return true;
+}
+
+// Who the current step is waiting for, so a long wait does not look frozen.
+string WaitingFor() {
+    Participant@ mine=Me();
+    if (!sessionActive || mine is null) return "";
+    double now=Host::Time();
+    string text;
+    if (!Hosting()) {
+        PartyLink@ hostLink=Link(ownerId);
+        if (hostLink !is null && now-hostLink.heard>6) text="Connecting to the host...";
+    }
+    array<string> names;
+    for (uint i=0;i<players.length();i++) {
+        Participant@ p=players[i];
+        if (p.departed || p.id==Together::OwnId()) continue;
+        bool waiting=false;
+        if (phase==BUILD && ownPlaced) waiting=!p.placed;
+        else if (phase==RACE_LOADING && raceLoaded && mine.ready) waiting=!p.ready;
+        else if (phase==RACING && mine.terminal) waiting=!p.terminal;
+        else if (phase==REPLAY_LOADING) waiting=!p.replayReady;
+        else if (phase==WATCHING && resultHoldAt>=0 && mine.done) waiting=!p.done;
+        if (!waiting) continue;
+        string name=p.name;
+        PartyLink@ link=Link(p.id);
+        if (link !is null && link.kind=="R" && link.length>0)
+            name+=" ("+int(100.0*link.blob.length()/link.length)+"% of replay)";
+        else if (link !is null && now-link.heard>6) name+=" (connecting...)";
+        names.insertLast(name);
+    }
+    if (names.length()>0) text+=(text==""?"":"\n")+"Waiting for: "+join(names,", ");
+    else if (text=="" && !Hosting() && phase==WATCHING && resultHoldAt>=0 && mine.done) text="Waiting for the host...";
+    return text;
 }
 
 void AdvanceParty() {
@@ -786,6 +824,7 @@ void GroupRound() {
             buildFile=RemoveMap(buildFile);
             Hud::HideEditor(true);
             SelectOffers();
+            BuildZoneBaseline();
             buildDeadline=now+buildSeconds;
             Phase(BUILD);
             Log::Info("PARTY build seconds="+buildSeconds+" round="+roundNumber);
@@ -837,7 +876,7 @@ void GroupRound() {
     if (phase==RACE_LOADING) {
         bool localRace=Race::OnTrack() && !Editor::IsOpen() && Race::TrackKey()==expectedRaceKey;
         if (localRace && (Race::IsActive() || Race::IsComplete()) && !raceReloading) {
-            Camera::Release();
+            ReleaseCamera();
             Race::HideBall(false);
             if (!Tracks::OpenLocal(raceFile)) { Abort("Could not reload the round after a native start."); return; }
             raceLoaded=false;

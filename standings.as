@@ -1,6 +1,8 @@
 class PartyScore {
+    // milliseconds counts every round: a DNF or unverified round adds the full race time limit.
     int wins=0, finishes=0, dnf=0, unverified=0, milliseconds=0;
-    int Average() const { return finishes==0 ? 0 : (milliseconds+finishes/2)/finishes; }
+    int Rounds() const { return finishes+dnf+unverified; }
+    int Average() const { int n=Rounds(); return n==0 ? 0 : (milliseconds+n/2)/n; }
 }
 
 array<PartyScore@> partyScores;
@@ -26,6 +28,8 @@ void ScoreRound() {
         Participant@ p=players[i];
         PartyScore@ score=partyScores[i];
         if (p.departed) continue;
+        // Giving up never pays off: a DNF counts as the slowest possible time.
+        if (p.unverified || p.finish<=0) score.milliseconds+=raceSeconds*1000;
         if (p.unverified) score.unverified++;
         else if (p.finish<=0) score.dnf++;
         else {
@@ -59,23 +63,23 @@ bool DecodeStandings(array<string>@ packet) {
         PartyScore@ s=PartyScore();
         s.wins=values[0]; s.finishes=values[1]; s.dnf=values[2]; s.unverified=values[3]; s.milliseconds=values[4];
         if (s.wins>s.finishes || s.finishes+s.dnf+s.unverified>roundLimit ||
-            s.milliseconds>s.finishes*raceSeconds*1000+s.finishes) return false;
+            s.milliseconds>s.Rounds()*(raceSeconds*1000+1)) return false;
         scores.insertLast(s);
     }
     partyScores=scores;
     return true;
 }
 
-// Ranking: most round wins first. Equal wins are split by the average time of the
-// rounds a player finished (DNF rounds do not count toward it), then by fewer DNFs.
+// Ranking: most round wins first. Equal wins are split by the average time over every round,
+// where a DNF counts as the race time limit, then by more finishes.
 // Players who left the party are listed last.
 bool ScoresAhead(int a,int b) {
     if (players[a].departed!=players[b].departed) return !players[a].departed;
     PartyScore@ first=partyScores[a];
     PartyScore@ second=partyScores[b];
     if (first.wins!=second.wins) return first.wins>second.wins;
-    if ((first.finishes>0)!=(second.finishes>0)) return first.finishes>0;
-    if (first.finishes>0 && first.Average()!=second.Average()) return first.Average()<second.Average();
+    if (first.Rounds()>0 && second.Rounds()>0 && first.Average()!=second.Average())
+        return first.Average()<second.Average();
     return first.finishes>second.finishes;
 }
 
@@ -85,7 +89,7 @@ void CreatePodium() {
     @finalHeading=podium.AddText("Final standings",22);
     finalHeading.SetWidth(384); finalHeading.SetColor(0.76f,1,0.12f,1);
     podium.NewRow();
-    podium.AddText("Winner: most rounds won   |   Ties: best average time",13);
+    podium.AddText("Winner: most rounds won   |   Ties: best average (DNF = time limit)",13);
     podium.NewRow();
     // Reserve room in the native window's rows for the overlaid podium blocks.
     podium.AddText(" \n \n \n \n \n \n ",15);
@@ -133,7 +137,7 @@ void PresentStandings() {
         PartyScore@ score=partyScores[slot];
         int rank=i==0 || ScoresAhead(order[i-1],slot)?int(i)+1:ranks[i-1];
         ranks.insertLast(rank);
-        string average=score.finishes==0?"no finish":formatFloat(score.Average()/1000.0,"",0,3)+" s over "+score.finishes+(score.finishes==1?" round":" rounds");
+        string average=score.Rounds()==0?"-":formatFloat(score.Average()/1000.0,"",0,3)+" s";
         string place=players[slot].departed?"-":"#"+rank;
         standings[i].text=place+"  "+players[slot].name+(players[slot].departed?" (left)":"")+
             "   |   "+score.wins+(score.wins==1?" win":" wins")+"   |   Avg "+average+
