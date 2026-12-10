@@ -660,10 +660,16 @@ void ReleaseCamera() {
     Camera::Release();
 }
 
+double camSpeed=1.0;
+
 void UpdateFreeCam(float dt) {
     if (!freeCam) return;
     if (!Camera::IsTaken()) { freeCam=false; return; }
     bool look=Input::Down(Input::MouseRight);
+    // Mouse wheel changes the camera speed, like in the editor.
+    float wheel=Input::Wheel();
+    if (wheel>0) camSpeed=-Max(-8.0,-camSpeed*1.25);
+    else if (wheel<0) camSpeed=Max(0.25,camSpeed/1.25);
     float mx=0, my=0;
     if (look && Input::MousePosition(mx,my)) {
         if (camMouseX>=0) {
@@ -673,7 +679,7 @@ void UpdateFreeCam(float dt) {
         camMouseX=mx; camMouseY=my;
     } else camMouseX=-1;
     if (look) {
-        double step=(Input::Down(Input::Shift)?3600.0:1400.0)*Max(0.0,-Max(-0.1,-double(dt)));
+        double step=(Input::Down(Input::Shift)?3600.0:1400.0)*camSpeed*Max(0.0,-Max(-0.1,-double(dt)));
         const double r=0.017453292519943295;
         double cp=Math::cos(camPitch*r), sp=Math::sin(camPitch*r), cy=Math::cos(camYaw*r), sy=Math::sin(camYaw*r);
         double forward=(Input::Down(Input::W)?1:0)-(Input::Down(Input::S)?1:0);

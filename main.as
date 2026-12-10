@@ -134,6 +134,11 @@ void ApplyDuration()
     if (text=="" || text.findFirstNotOf("0123456789")>=0 || text.length()>3) { Notice("Enter a whole number from 1 to "+MAX_RACE_SECONDS+" seconds."); return; }
     SetDuration(parseInt(text));
 }
+string FormatSpeed(double v) {
+    int tenths=int(Math::floor(v*10+0.5));
+    return ""+(tenths/10)+"."+(tenths%10);
+}
+
 void Notice(const string &in text)
 {
     notice=text; noticeUntil=Host::Time()+8;
@@ -328,7 +333,7 @@ void Refresh()
         help="Connecting: "+Together::LobbyState();
     string waiting=phase==STOPPED?"":WaitingFor();
     if (waiting!="") help+=(help==""?"":"\n")+waiting;
-    if (freeCam && (phase==RACE_LOADING || phase==WATCHING)) help+=(help==""?"":"\n")+"Right mouse + W A S D: move the camera";
+    if (freeCam && (phase==RACE_LOADING || phase==WATCHING)) help+=(help==""?"":"\n")+"Right mouse + W A S D: move the camera   |   Wheel: speed x"+FormatSpeed(camSpeed);
     if (Host::Time()<noticeUntil && phase!=STOPPED) help=notice;
     if (detail.text!=help) detail.text=help;
     detail.visible=help!="";
