@@ -390,6 +390,30 @@ bool ResetOfferScale() {
     return RebuildOffer(v);
 }
 
+// The -5% / +5% buttons: change every axis by 5 points, staying inside 90%..110%.
+bool StepOfferScale(double step) {
+    array<double> v;
+    if (ownPlaced || selected<0 || !ReadOfferTransform(v)) return false;
+    for (uint i=6; i<9; i++) {
+        double next=Math::floor((v[i]+step)*20+0.5)/20;
+        v[i]=Max(SCALE_MIN,-Max(-SCALE_MAX,-next));
+    }
+    array<int>@ current=Editor::Selection();
+    bool wasSelected=current.find(pieceId)>=0;
+    if (!RebuildOffer(v)) return false;
+    if (wasSelected) { array<int> again={pieceId}; Editor::Select(again); }
+    return true;
+}
+
+// "Size 105%", or each axis when they differ.
+string OfferSizeText() {
+    array<double> v;
+    if (selected<0 || !ReadOfferTransform(v)) return "";
+    array<int> p={int(Math::floor(v[6]*100+0.5)),int(Math::floor(v[7]*100+0.5)),int(Math::floor(v[8]*100+0.5))};
+    if (p[0]==p[1] && p[1]==p[2]) return "Size "+p[0]+"%";
+    return "Size "+p[0]+"% / "+p[1]+"% / "+p[2]+"%";
+}
+
 // After a resize, bring each axis back inside 90%..110%. Returns true when it had to.
 bool LimitOfferScale() {
     array<double> v;

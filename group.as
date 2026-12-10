@@ -250,6 +250,9 @@ void RememberDraft() {
     array<double> transform;
     if (ownPlaced || selected<0) return;
     if (!Input::Down(Input::MouseLeft) && LimitOfferScale()) Notice("Size can change by 10% at most.");
+    string size=OfferSizeText();
+    string legend="W Move    E Rotate    R Scale"+(size==""?"":"    |    "+size+" (90-110%)");
+    if (buildLegend.text!=legend) buildLegend.text=legend;
     if (!ReadOfferTransform(transform)) return;
     // The shape check sweeps the zones, so run it a few times a second rather than every frame.
     if (Host::Time()-lastLockCheck<0.25) return;
@@ -996,6 +999,8 @@ void GroupUpdate() {
             }
         }
         if (resetScale.Clicked() && !ResetOfferScale()) Notice("Could not reset the selected object.");
+        if (scaleDown.Clicked() && !StepOfferScale(-0.05)) Notice("Could not resize the selected object.");
+        if (scaleUp.Clicked() && !StepOfferScale(0.05)) Notice("Could not resize the selected object.");
         if(commit.Clicked()) GroupSubmit();
     }
     if (readyButton.Clicked() && phase==RACE_LOADING && raceLoaded && !Me().ready) MarkReady();

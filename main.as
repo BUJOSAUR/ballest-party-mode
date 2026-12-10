@@ -1,5 +1,5 @@
 // One party, repeated local races of the same cumulative PROTOTIP snapshot.
-const string VERSION = "0.6.6";
+const string VERSION="0.6.7";
 const string GAME_FONT = "/Game/UI/Fonts/CocogoosePro.CocogoosePro";
 const double RESULTS_HOLD_SECONDS = 5;
 const int MIN_BUILD_SECONDS=5;
@@ -55,6 +55,8 @@ UI::Button@ raceLeave;
 UI::Text@ confirmQuestion;
 UI::Button@ commit;
 UI::Button@ resetScale;
+UI::Button@ scaleDown;
+UI::Button@ scaleUp;
 UI::Button@ showResultsButton;
 UI::Button@ skipReplay;
 UI::Button@ skipRace;
@@ -307,7 +309,7 @@ void Refresh()
     if (showChoice) pickerTitle.text=Editor::IsOpen()?"Choose your object":"Return to the editor to choose";
     bool showCommit=phase==BUILD && selected>=0 && !ownPlaced && Editor::IsOpen();
     if (commit.visible!=showCommit) commit.visible=showCommit;
-    resetScale.visible=showCommit;
+    resetScale.visible=showCommit; scaleDown.visible=showCommit; scaleUp.visible=showCommit;
     readyButton.visible=phase==RACE_LOADING && raceLoaded && !mine.ready;
     showResultsButton.visible=Hosting() && All(2) &&
         (phase==REPLAY_LOADING || (phase==WATCHING && replayPlanned && resultHoldAt<0));
@@ -390,7 +392,7 @@ void Main()
     @start=window.AddButton("Start"); @leave=window.AddButton("End Party");
     @closeEnded=window.AddButton("Close"); window.NewRow();
     @buildLegend=window.AddText("W Move    E Rotate    R Scale",13); window.NewRow();
-    @commit=window.AddButton("Lock in object"); @resetScale=window.AddButton("Reset scale"); @readyButton=window.AddButton("Ready"); @skipReplay=window.AddButton("Vote to Skip Replay"); @showResultsButton=window.AddButton("Show results"); @nextRound=window.AddButton("Next Round"); window.NewRow(); @result=window.AddText("",16); result.SetWrap(true);
+    @commit=window.AddButton("Lock in object"); @scaleDown=window.AddButton("Size -5%"); @resetScale=window.AddButton("Reset scale"); @scaleUp=window.AddButton("Size +5%"); @readyButton=window.AddButton("Ready"); @skipReplay=window.AddButton("Vote to Skip Replay"); @showResultsButton=window.AddButton("Show results"); @nextRound=window.AddButton("Next Round"); window.NewRow(); @result=window.AddText("",16); result.SetWrap(true);
     Highlight(start); Highlight(commit); Highlight(readyButton);
     @menu=UI::AddMenuButton("ballest party mode"); @footer=UI::AddFooterButton("party mode"); window.visible=false;
     @timerHud=UI::CreateWindow(); StylePanel(timerHud,0.5f,0.095f);

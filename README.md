@@ -25,6 +25,10 @@ Party Mode measures time from the first active frame of each local attempt. It r
 
 The plugin code and the original PROTOTIP map are available under the [MIT License](LICENSE). Ballest's models, textures and other game assets remain part of the game.
 
+## Changes in 0.6.7
+
+- **Size buttons.** In the build phase, **Size -5%** and **Size +5%** sit next to Reset scale, so 90%, 95%, 100%, 105% and 110% are one click away. The panel shows the current size, for example "Size 105% (90-110%)".
+
 ## Changes in 0.6.6
 
 - **Fairer tiebreak.** Equal round wins are now decided by the average time over every round, and a DNF counts as the full race time limit. Giving up to protect your average no longer pays off.
