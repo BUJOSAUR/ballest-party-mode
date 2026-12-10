@@ -11,6 +11,8 @@ int buildSeconds=60;
 UI::Text@ roundsLabel;
 UI::Text@ mapLabel;
 UI::Button@ mapButton;
+UI::Text@ scaleLabel;
+UI::Button@ scaleButton;
 UI::TextInput@ roundsInput;
 UI::Button@ roundsApply;
 array<UI::Button@> roundsPresets(3);
@@ -88,6 +90,13 @@ bool CanLeaveParty()
     return phase!=STOPPED && Together::LobbyState()=="in lobby" && hostEndAt<0;
 }
 bool CanSetDuration() { return phase==MENU && (Together::LobbyState()!="in lobby" || Hosting()); }
+
+void ToggleScaleMode() {
+    if (!CanSetDuration()) return;
+    scaleUnlimited=!scaleUnlimited;
+    if (Hosting()) Together::SetLobbyData("party_scale",scaleUnlimited?"1":"0");
+    Refresh();
+}
 
 void NextMap() {
     if (!CanSetDuration()) return;
@@ -211,7 +220,7 @@ void NewRound(int number)
 void Begin(const string &in token)
 {
     if (!LoadCourse() || !LoadCatalogue()) { Abort(MAP_NAMES[mapChoice]+" or the object catalogue could not load."); return; }
-    Log::Info("PARTY course="+MAP_NAMES[mapChoice]);
+    Log::Info("PARTY course="+MAP_NAMES[mapChoice]+" size="+(scaleUnlimited?"unlimited":"limited"));
     session=token;
     ownerId=Together::LobbyOwnerId();
     sessionActive=true;
@@ -268,6 +277,9 @@ void Refresh()
     mapLabel.text="Map: "+MAP_NAMES[mapChoice];
     mapLabel.visible=phase==MENU;
     mapButton.visible=CanSetDuration();
+    scaleLabel.text="Object size: "+(scaleUnlimited?"Unlimited":"Limited (90-110%)");
+    scaleLabel.visible=phase==MENU;
+    scaleButton.visible=CanSetDuration();
     buildLabel.text="Build duration: "+buildSeconds+" s";
     buildLabel.visible=phase==MENU;
     buildInput.visible=CanSetDuration(); buildApply.visible=CanSetDuration();
@@ -380,6 +392,8 @@ void Main()
     @detail=window.AddText("",13); window.NewRow();
     status.SetWrap(true); detail.SetWrap(true);
     @create=window.AddButton("Host Party"); @invite=window.AddButton("Invite Friend"); @copyCode=window.AddButton("Copy Invite Code"); window.NewRow();
+    @scaleLabel=window.AddText("Object size: Limited (90-110%)",17); @scaleButton=window.AddButton("Change Size Mode"); window.NewRow();
+    @mapLabel=window.AddText("Map: PROTOTIP",17); @mapButton=window.AddButton("Change Map"); window.NewRow();
     @durationLabel=window.AddText("Race duration: 60 s",17); window.NewRow();
     @durationPresets[0]=window.AddButton("30 s"); @durationPresets[1]=window.AddButton("60 s"); @durationPresets[2]=window.AddButton("90 s");
     @durationInput=window.AddTextInput(100,"Race seconds"); durationInput.clearOnSubmit=false; durationInput.value="60";
@@ -392,7 +406,6 @@ void Main()
     @buildPresets[0]=window.AddButton("30 s"); @buildPresets[1]=window.AddButton("60 s"); @buildPresets[2]=window.AddButton("120 s");
     @buildInput=window.AddTextInput(100,"Build seconds"); buildInput.clearOnSubmit=false; buildInput.value="60";
     @buildApply=window.AddButton("Set Build Time"); window.NewRow();
-    @mapLabel=window.AddText("Map: PROTOTIP",17); @mapButton=window.AddButton("Change Map"); window.NewRow();
     @code=window.AddTextInput(250,"BPM1: invite code"); code.clearOnSubmit=false; @joinButton=window.AddButton("Join Party"); window.NewRow();
     @start=window.AddButton("Start"); @leave=window.AddButton("End Party");
     @closeEnded=window.AddButton("Close"); window.NewRow();
@@ -496,6 +509,7 @@ void Update(float dt)
     if (CanSetDuration())
     {
         if (mapButton.Clicked()) NextMap();
+        if (scaleButton.Clicked()) ToggleScaleMode();
         for (uint i=0;i<3;i++) if (durationPresets[i].Clicked()) SetDuration(int(i+1)*30);
         if (durationApply.Clicked() || durationInput.Submitted()) ApplyDuration();
         for(uint i=0;i<3;i++) if(roundsPresets[i].Clicked()) SetRounds(i==0?5:i==1?10:20);

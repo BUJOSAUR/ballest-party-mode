@@ -29,6 +29,7 @@ The plugin code and the original PROTOTIP map are available under the [MIT Licen
 
 - **Size buttons.** In the build phase, **Size -5%** and **Size +5%** sit next to Reset scale, so 90%, 95%, 100%, 105% and 110% are one click away. The panel shows the current size, for example "Size 105% (90-110%)".
 - **Editor toolbar in the build phase.** The editor's own toolbar is visible again: move, rotate and scale tools, grid, angle snap and camera speed. Pieces from the editor's catalogue are not part of the party: only your offered object goes into the race.
+- **Object size mode.** First setting in the party menu: **Limited** (90–110%, new in 0.6.6) or **Unlimited** (5–1000%, as before). The host's choice applies to everyone.
 - **Camera speed on the mouse wheel** for the free camera (Ready view, replay, results, standings).
 
 ## Changes in 0.6.6

@@ -54,7 +54,11 @@ int ClosingBracket(const string &in json, int start) {
     return -1;
 }
 
-const double SCALE_MIN=0.9, SCALE_MAX=1.1;
+// Host setting: Limited keeps objects within 90%..110%, Unlimited allows 5%..1000% (as before 0.6.6).
+bool scaleUnlimited=false;
+double ScaleMin() { return scaleUnlimited?0.05:0.9; }
+double ScaleMax() { return scaleUnlimited?10.0:1.1; }
+string ScaleRange() { return scaleUnlimited?"5-1000%":"90-110%"; }
 
 // Courses the host can choose in the lobby.
 const array<string> MAP_FILES={"maps/party_base.balledit","maps/party_map2.balledit"};
@@ -396,7 +400,7 @@ bool StepOfferScale(double step) {
     if (ownPlaced || selected<0 || !ReadOfferTransform(v)) return false;
     for (uint i=6; i<9; i++) {
         double next=Math::floor((v[i]+step)*20+0.5)/20;
-        v[i]=Max(SCALE_MIN,-Max(-SCALE_MAX,-next));
+        v[i]=Max(ScaleMin(),-Max(-ScaleMax(),-next));
     }
     array<int>@ current=Editor::Selection();
     bool wasSelected=current.find(pieceId)>=0;
@@ -420,7 +424,7 @@ bool LimitOfferScale() {
     if (ownPlaced || selected<0 || !ReadOfferTransform(v)) return false;
     bool changed=false;
     for (uint i=6; i<9; i++) {
-        double limited=Max(SCALE_MIN,-Max(-SCALE_MAX,-v[i]));
+        double limited=Max(ScaleMin(),-Max(-ScaleMax(),-v[i]));
         if (Math::abs(limited-v[i])>0.0005) { v[i]=limited; changed=true; }
     }
     if (!changed) return false;
@@ -450,8 +454,8 @@ bool ValidTransform(int index, const array<double> &in v) {
         double limit=i<3?1000000.0:3600.0;
         if (!(v[i]>=-limit && v[i]<=limit)) return false;
     }
-    // Objects can be resized by 10% at most.
-    for (uint i=6; i<9; i++) if (!(v[i]>=SCALE_MIN-0.0005 && v[i]<=SCALE_MAX+0.0005)) return false;
+    // Size stays inside the host's scale setting.
+    for (uint i=6; i<9; i++) if (!(v[i]>=ScaleMin()-0.0005 && v[i]<=ScaleMax()+0.0005)) return false;
     return true;
 }
 

@@ -249,9 +249,9 @@ void RememberDraft() {
     UpdatePieceProbe();
     array<double> transform;
     if (ownPlaced || selected<0) return;
-    if (!Input::Down(Input::MouseLeft) && LimitOfferScale()) Notice("Size can change by 10% at most.");
+    if (!Input::Down(Input::MouseLeft) && LimitOfferScale()) Notice("Size is limited to "+ScaleRange()+".");
     string size=OfferSizeText();
-    string legend="W Move    E Rotate    R Scale"+(size==""?"":"    |    "+size+" (90-110%)");
+    string legend="W Move    E Rotate    R Scale"+(size==""?"":"    |    "+size+" ("+ScaleRange()+")");
     if (buildLegend.text!=legend) buildLegend.text=legend;
     if (!ReadOfferTransform(transform)) return;
     // The shape check sweeps the zones, so run it a few times a second rather than every frame.
@@ -366,9 +366,9 @@ void StartLocalRace() {
 void GroupControl(const string &in from,array<string>@ p) {
     if(p.length()==0 || phase==STOPPED || phase==PARTY_DONE) return;
     if(p[0]=="START") {
-        if(from!=Together::LobbyOwnerId() || Hosting() || sessionActive || !Compatible() || (p.length()!=6 && p.length()!=7) || (p.length()==7 && (p[6].length()!=1 || p[6].findFirstNotOf("0123456789")>=0 || parseInt(p[6])>=int(MAP_FILES.length()))) || p[3]!=Roster() || p[4].length()>3 || p[4].findFirstNotOf("0123456789")>=0 || parseInt(p[4])<1 || parseInt(p[4])>100 || p[2].length()>3 || p[2].findFirstNotOf("0123456789")>=0 || parseInt(p[2])<1 || parseInt(p[2])>MAX_RACE_SECONDS || p[5].length()>3 || p[5].findFirstNotOf("0123456789")>=0 || parseInt(p[5])<MIN_BUILD_SECONDS || parseInt(p[5])>600) {Abort("Invalid party start or roster.");return;}
+        if(from!=Together::LobbyOwnerId() || Hosting() || sessionActive || !Compatible() || p.length()<6 || p.length()>8 || (p.length()==8 && p[7]!="0" && p[7]!="1") || (p.length()>=7 && (p[6].length()!=1 || p[6].findFirstNotOf("0123456789")>=0 || parseInt(p[6])>=int(MAP_FILES.length()))) || p[3]!=Roster() || p[4].length()>3 || p[4].findFirstNotOf("0123456789")>=0 || parseInt(p[4])<1 || parseInt(p[4])>100 || p[2].length()>3 || p[2].findFirstNotOf("0123456789")>=0 || parseInt(p[2])<1 || parseInt(p[2])>MAX_RACE_SECONDS || p[5].length()>3 || p[5].findFirstNotOf("0123456789")>=0 || parseInt(p[5])<MIN_BUILD_SECONDS || parseInt(p[5])>600) {Abort("Invalid party start or roster.");return;}
         if (p[1].length()!=24 || p[1].findFirstNotOf("0123456789abcdefABCDEF")>=0) { Abort("Invalid party identity."); return; }
-        raceSeconds=parseInt(p[2]);roundLimit=parseInt(p[4]);buildSeconds=parseInt(p[5]);mapChoice=p.length()==7?parseInt(p[6]):0;Begin(p[1]);return;
+        raceSeconds=parseInt(p[2]);roundLimit=parseInt(p[4]);buildSeconds=parseInt(p[5]);mapChoice=p.length()>=7?parseInt(p[6]):0;scaleUnlimited=p.length()==8 && p[7]=="1";Begin(p[1]);return;
     }
     int at=Index(from);
     if (at<0 || !sessionActive || p.length()<3 || p[1]!=session || players[at].departed) {
@@ -964,7 +964,7 @@ void GroupUpdate() {
     if(current!=lobbyId) {
         if(sessionActive) {Abort("The party lobby closed.");return;}
         lobbyId=current;ResetTransport();players.resize(0);lastHello=-100;
-        if(current!="" && Hosting()) {Together::SetLobbyData("ballest_party",VERSION);Together::SetLobbyData("party_race_seconds",""+raceSeconds);Together::SetLobbyData("party_rounds",""+roundLimit);Together::SetLobbyData("party_build_seconds",""+buildSeconds);Together::SetLobbyData("party_map",""+mapChoice);}
+        if(current!="" && Hosting()) {Together::SetLobbyData("ballest_party",VERSION);Together::SetLobbyData("party_race_seconds",""+raceSeconds);Together::SetLobbyData("party_rounds",""+roundLimit);Together::SetLobbyData("party_build_seconds",""+buildSeconds);Together::SetLobbyData("party_map",""+mapChoice);Together::SetLobbyData("party_scale",scaleUnlimited?"1":"0");}
     }
     if (sessionActive && !Hosting() && Together::LobbyData("party_ended")==session) {
         StopParty("The host ended the party.");
@@ -978,6 +978,7 @@ void GroupUpdate() {
         if(count.length()>0 && count.length()<=3 && count.findFirstNotOf("0123456789")<0 && parseInt(count)>=1 && parseInt(count)<=100) roundLimit=parseInt(count);
         string shared=Together::LobbyData("party_race_seconds");if(shared.length()>0 && shared.length()<=3 && shared.findFirstNotOf("0123456789")<0 && parseInt(shared)>=1 && parseInt(shared)<=MAX_RACE_SECONDS) raceSeconds=parseInt(shared);
         string sharedMap=Together::LobbyData("party_map");if(sharedMap.length()==1 && sharedMap.findFirstNotOf("0123456789")<0 && parseInt(sharedMap)<int(MAP_FILES.length())) mapChoice=parseInt(sharedMap);
+        string sharedScale=Together::LobbyData("party_scale");if(sharedScale=="0" || sharedScale=="1") scaleUnlimited=sharedScale=="1";
         string build=Together::LobbyData("party_build_seconds");if(build.length()>0 && build.length()<=3 && build.findFirstNotOf("0123456789")<0 && parseInt(build)>=MIN_BUILD_SECONDS && parseInt(build)<=600) buildSeconds=parseInt(build);
     }
     if(current!="" && !sessionActive && Host::Time()-lastHello>3) {Together::SendPluginMessage("H7|"+VERSION);lastHello=Host::Time();}
@@ -987,7 +988,7 @@ void GroupUpdate() {
     if(phase==STOPPED) return;
     if(start.Clicked()) {
         if(!Hosting() || !Compatible()) Notice("A party needs 2–4 players with the same plugin version.");
-        else {noticeUntil=0;string token=Data::Digest(Together::LobbyId()+"|"+Host::Time()).substr(0,24);Enqueue("START|"+token+"|"+raceSeconds+"|"+Roster()+"|"+roundLimit+"|"+buildSeconds+"|"+mapChoice);Begin(token);}
+        else {noticeUntil=0;string token=Data::Digest(Together::LobbyId()+"|"+Host::Time()).substr(0,24);Enqueue("START|"+token+"|"+raceSeconds+"|"+Roster()+"|"+roundLimit+"|"+buildSeconds+"|"+mapChoice+"|"+(scaleUnlimited?"1":"0"));Begin(token);}
     }
     if (nextRound.Clicked()) HostAdvanceParty();
     if (showResultsButton.Clicked()) HostShowResults();
