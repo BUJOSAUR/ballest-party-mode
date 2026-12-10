@@ -5,7 +5,10 @@ const array<float> draftColors={0.28f,0.83f,1.0f, 1.0f,0.63f,0.25f, 0.76f,0.50f,
 int draftSequence=0;
 double draftAttempt=-100, draftSent=-100;
 string lastDraft;
-int finishOutline=0;
+int finishOutline=0, startOutline=0;
+// Box around your own object, shown in build only when the precise shape check is unavailable.
+int ownOutline=0;
+array<double> ownOutlineScale;
 
 void CreateBuildPreviewLabels() {
     for (uint i=0;i<draftLabels.length();i++) {
@@ -90,6 +93,37 @@ void ClearBuildPreviews() {
     for (uint i=0;i<players.length();i++) ClearBuildPreview(int(i));
     if (finishOutline!=0) Draw::Remove(finishOutline);
     finishOutline=0;
+    if (startOutline!=0) Draw::Remove(startOutline);
+    startOutline=0;
+    ClearOwnOutline();
+}
+
+void ClearOwnOutline() {
+    if (ownOutline!=0) Draw::Remove(ownOutline);
+    ownOutline=0;
+    ownOutlineScale.resize(0);
+}
+
+void UpdateOwnOutline(bool editorActive) {
+    array<double> v;
+    bool show=editorActive && !sweepsSeePieces && !probePending && !ownPlaced && selected>=0 &&
+        ReadOfferTransform(v);
+    if (!show) { if (ownOutline!=0) Draw::Show(ownOutline,false); return; }
+    bool rescaled=ownOutlineScale.length()!=3;
+    if (!rescaled) for (uint i=0;i<3;i++) if (Math::abs(ownOutlineScale[i]-v[6+i])>0.0005) rescaled=true;
+    if (ownOutline==0 || rescaled) {
+        if (ownOutline!=0) Draw::Remove(ownOutline);
+        array<double>@ b=catalogue[offers[selected]].bounds;
+        array<double> half={b[3]*Math::abs(v[6]),b[4]*Math::abs(v[7]),b[5]*Math::abs(v[8])};
+        array<double> lines=BoxLines(half);
+        for (uint i=0;i<lines.length();i++) lines[i]+=b[i%3]*v[6+i%3];
+        ownOutline=Draw::Segments(lines,2,1.0f,1.0f,1.0f,false,0.75f);
+        ownOutlineScale={v[6],v[7],v[8]};
+    }
+    if (ownOutline==0) return;
+    Draw::Move(ownOutline,v[0],v[1],v[2]);
+    Draw::Turn(ownOutline,v[3],v[4],v[5]);
+    Draw::Show(ownOutline,true);
 }
 
 array<double> BoxLines(const array<double> &in size) {
@@ -107,6 +141,12 @@ void UpdateBuildPreviews(double now,bool editorActive) {
         if (finishOutline!=0) Draw::Move(finishOutline,finishX,finishY,finishZ);
     }
     if (finishOutline!=0) Draw::Show(finishOutline,editorActive);
+    if (editorActive && startOutline==0) {
+        startOutline=Draw::Segments(BoxLines(startHalf),2,0.2f,0.9f,0.35f,false,0.65f);
+        if (startOutline!=0) Draw::Move(startOutline,startX,startY,startZ);
+    }
+    if (startOutline!=0) Draw::Show(startOutline,editorActive);
+    UpdateOwnOutline(editorActive);
     float width=0,height=0;
     bool screen=editorActive && UI::ScreenSize(width,height);
     for (uint i=0;i<players.length();i++) {

@@ -54,8 +54,16 @@ int ClosingBracket(const string &in json, int start) {
     return -1;
 }
 
+const double SCALE_MIN=0.9, SCALE_MAX=1.1;
+
+// Courses the host can choose in the lobby.
+const array<string> MAP_FILES={"maps/party_base.balledit","maps/party_map2.balledit"};
+const array<string> MAP_NAMES={"PROTOTIP","MAP 2"};
+int mapChoice=0;
+
 bool LoadCourse() {
-    string base=Plugins::ReadFile("maps/party_base.balledit");
+    if (mapChoice<0 || mapChoice>=int(MAP_FILES.length())) mapChoice=0;
+    string base=Plugins::ReadFile(MAP_FILES[mapChoice]);
     basePieceCount=Json::Count(base,"items");
     int key=base.findFirst("\"items\"");
     int open=key<0?-1:base.findFirst("[",key);
@@ -79,7 +87,7 @@ bool LoadCourse() {
             finishX=Json::Number(base,path+".x");
             finishY=Json::Number(base,path+".y");
             finishZ=Json::Number(base,path+".z");
-        } else if (cls.findFirst("/BP_Track_Long1.")>=0) {
+        } else if (cls.findFirst("/BP_Track_Long1.")>=0 || cls.findFirst("/BP_Track_Short1.")>=0) {
             buildSurfaceProbes.insertLast(Json::Number(base,path+".x"));
             buildSurfaceProbes.insertLast(Json::Number(base,path+".y"));
             buildSurfaceProbes.insertLast(Json::Number(base,path+".z"));
@@ -379,6 +387,27 @@ bool ResetOfferScale() {
     array<double> v;
     if (selected<0 || !ReadOfferTransform(v)) return false;
     v[6]=v[7]=v[8]=1.0;
+    return RebuildOffer(v);
+}
+
+// After a resize, bring each axis back inside 90%..110%. Returns true when it had to.
+bool LimitOfferScale() {
+    array<double> v;
+    if (ownPlaced || selected<0 || !ReadOfferTransform(v)) return false;
+    bool changed=false;
+    for (uint i=6; i<9; i++) {
+        double limited=Max(SCALE_MIN,-Max(-SCALE_MAX,-v[i]));
+        if (Math::abs(limited-v[i])>0.0005) { v[i]=limited; changed=true; }
+    }
+    if (!changed) return false;
+    array<int>@ current=Editor::Selection();
+    bool wasSelected=current.find(pieceId)>=0;
+    if (!RebuildOffer(v)) return false;
+    if (wasSelected) { array<int> again={pieceId}; Editor::Select(again); }
+    return true;
+}
+
+bool RebuildOffer(array<double> &in v) {
     array<int> old={pieceId};
     array<string> classes={catalogue[offers[selected]].classPath};
     array<int>@ made=Editor::ReplacePieces(old,classes,v,false);
@@ -397,8 +426,8 @@ bool ValidTransform(int index, const array<double> &in v) {
         double limit=i<3?1000000.0:3600.0;
         if (!(v[i]>=-limit && v[i]<=limit)) return false;
     }
-    // Positive scale only: no mirrored or huge objects.
-    for (uint i=6; i<9; i++) if (!(v[i]>=0.05 && v[i]<=10)) return false;
+    // Objects can be resized by 10% at most.
+    for (uint i=6; i<9; i++) if (!(v[i]>=SCALE_MIN-0.0005 && v[i]<=SCALE_MAX+0.0005)) return false;
     return true;
 }
 
@@ -569,9 +598,20 @@ string MapItem(const string &in packet, int slot) {
 void ShowCourseOverview() {
     Hud::HideGame(true);
     Race::HideBall(true);
-    // Wide oblique view of PROTOTIP, with the goal left and the near start right.
-    StartFreeCam(-2700,-5300,11550,-39,68);
     window.visible=true;
+    if (mapChoice==0) {
+        // Wide oblique view of PROTOTIP, with the goal left and the near start right.
+        StartFreeCam(-2700,-5300,11550,-39,68);
+        return;
+    }
+    // Other courses: look across the middle of the start-to-finish line from the side.
+    double dx=finishX-startX, dy=finishY-startY;
+    double length=Max(1.0,Math::sqrt(dx*dx+dy*dy));
+    double sx=-dy/length, sy=dx/length;            // sideways, in the ground plane
+    double distance=length*0.62+1500, height=distance*0.62;
+    double mx=(startX+finishX)/2, my=(startY+finishY)/2, mz=(startZ+finishZ)/2;
+    double yaw=Math::atan2(sy,sx)*57.29577951308232;
+    StartFreeCam(mx-sx*distance,my-sy*distance,mz+height,-Math::atan(height/distance)*57.29577951308232,yaw);
 }
 
 // ---- Free camera for the Ready view, the replay, the results and the final standings.

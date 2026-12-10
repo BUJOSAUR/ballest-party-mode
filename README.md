@@ -31,6 +31,11 @@ The plugin code and the original PROTOTIP map are available under the [MIT Licen
 - **Real-shape start and finish check.** Before, the object's whole bounding box had to stay clear of the start and finish, so long curved or hollow objects were often refused while not touching anything. The check now sweeps the start and finish areas and refuses an object only where its actual shape reaches in. If the sweeps cannot see editor objects, the old bounding-box check is used.
 - **Free camera** on the Ready view, during the replay, on the results and on the final standings: hold the right mouse button to look around, W A S D to move, Q and E for down and up, Shift to go faster.
 - **Waiting status.** The panel shows who the party is waiting for, with replay transfer progress or "connecting..." for a player who has not been heard from for a few seconds, so a long wait no longer looks frozen.
+- **Map choice.** Before Start, the host picks the course with **Change Map**: PROTOTIP or MAP 2. Everyone in the party gets the host's choice.
+- **Secret results.** During a race nobody sees how many players have finished. Results appear only after everyone is done.
+- **Size limited to ±10%.** An object can be resized to 90–110% on each axis. A larger change snaps back when the mouse button is released.
+- **Start box.** Like the finish, the start area now has a box outline. Both boxes show only in the build phase.
+- **Bounding-box outline.** If the real-shape check cannot see editor objects, a white box shows your object's full bounding box in the build phase, so you can see exactly what has to stay clear of the start and finish.
 
 ## Changes in 0.6.5
 
@@ -45,7 +50,7 @@ Follow-up to the registry review of 0.6.3:
 - If the replay still is not ready after 120 s, the host uses the replay cut, so guests waiting for a recording reach the same results.
 - A player removed by the host is told why: lost connection, a different track or not ready in time.
 - If the host leaves before the final standings reach a guest, that guest shows the standings it kept itself. The host also waits up to 20 s for the standings to arrive before leaving.
-- Object scale is limited to 0.05–10 on each axis (no mirrored or huge objects).
+- Object scale is limited to 0.05–10 on each axis (no mirrored or huge objects). 0.6.6 narrows this to 0.9–1.1.
 
 ## Changes in 0.6.3
 

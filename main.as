@@ -9,6 +9,8 @@ const int PARTY_DONE=13;
 int roundLimit=10;
 int buildSeconds=60;
 UI::Text@ roundsLabel;
+UI::Text@ mapLabel;
+UI::Button@ mapButton;
 UI::TextInput@ roundsInput;
 UI::Button@ roundsApply;
 array<UI::Button@> roundsPresets(3);
@@ -84,6 +86,13 @@ bool CanLeaveParty()
     return phase!=STOPPED && Together::LobbyState()=="in lobby" && hostEndAt<0;
 }
 bool CanSetDuration() { return phase==MENU && (Together::LobbyState()!="in lobby" || Hosting()); }
+
+void NextMap() {
+    if (!CanSetDuration()) return;
+    mapChoice=(mapChoice+1)%int(MAP_FILES.length());
+    if (Hosting()) Together::SetLobbyData("party_map",""+mapChoice);
+    Refresh();
+}
 void SetDuration(int seconds)
 {
     if (!CanSetDuration()) return;
@@ -194,7 +203,8 @@ void NewRound(int number)
 }
 void Begin(const string &in token)
 {
-    if (!LoadCourse() || !LoadCatalogue()) { Abort("PROTOTIP or the object catalogue could not load."); return; }
+    if (!LoadCourse() || !LoadCatalogue()) { Abort(MAP_NAMES[mapChoice]+" or the object catalogue could not load."); return; }
+    Log::Info("PARTY course="+MAP_NAMES[mapChoice]);
     session=token;
     ownerId=Together::LobbyOwnerId();
     sessionActive=true;
@@ -248,6 +258,9 @@ void Refresh()
     roundsLabel.visible=phase==MENU;
     roundsInput.visible=CanSetDuration(); roundsApply.visible=CanSetDuration();
     for(uint i=0;i<3;i++) roundsPresets[i].visible=CanSetDuration();
+    mapLabel.text="Map: "+MAP_NAMES[mapChoice];
+    mapLabel.visible=phase==MENU;
+    mapButton.visible=CanSetDuration();
     buildLabel.text="Build duration: "+buildSeconds+" s";
     buildLabel.visible=phase==MENU;
     buildInput.visible=CanSetDuration(); buildApply.visible=CanSetDuration();
@@ -304,7 +317,7 @@ void Refresh()
     string help;
     if (phase==MENU && !Compatible()) help="2-4 players";
     else if (phase==BUILD && !ownPlaced && !Editor::IsOpen()) help="Return to the editor to place your object";
-    else if (phase==RACING && myResult) help=playerResults+"/"+players.length()+" runs in";
+    else if (phase==RACING && myResult) help="Results are shown after everyone finishes.";
     else if (phase==WATCHING && resultHoldAt<0) {
         int votes=0; for(uint i=0;i<players.length();i++) if(players[i].skip) votes++;
         help="Skip votes  "+votes+"/"+players.length();
@@ -372,6 +385,7 @@ void Main()
     @buildPresets[0]=window.AddButton("30 s"); @buildPresets[1]=window.AddButton("60 s"); @buildPresets[2]=window.AddButton("120 s");
     @buildInput=window.AddTextInput(100,"Build seconds"); buildInput.clearOnSubmit=false; buildInput.value="60";
     @buildApply=window.AddButton("Set Build Time"); window.NewRow();
+    @mapLabel=window.AddText("Map: PROTOTIP",17); @mapButton=window.AddButton("Change Map"); window.NewRow();
     @code=window.AddTextInput(250,"BPM1: invite code"); code.clearOnSubmit=false; @joinButton=window.AddButton("Join Party"); window.NewRow();
     @start=window.AddButton("Start"); @leave=window.AddButton("End Party");
     @closeEnded=window.AddButton("Close"); window.NewRow();
@@ -474,6 +488,7 @@ void Update(float dt)
     }
     if (CanSetDuration())
     {
+        if (mapButton.Clicked()) NextMap();
         for (uint i=0;i<3;i++) if (durationPresets[i].Clicked()) SetDuration(int(i+1)*30);
         if (durationApply.Clicked() || durationInput.Submitted()) ApplyDuration();
         for(uint i=0;i<3;i++) if(roundsPresets[i].Clicked()) SetRounds(i==0?5:i==1?10:20);
